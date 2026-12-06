@@ -13,6 +13,13 @@ Each day the two rabbits wake by their burrow and you have until dark to bring h
 
 Day 1 starts with a short tutorial (skippable). Progress, journal and sound setting are saved in the browser. Sound is synthesised live; toggle it on the title or pause screen. **P / Esc** pauses.
 
+## Epic moments
+- **Binky Frenzy**: find 3 carrots in quick succession and the field erupts: carrots burst up around you, the rabbits go faster and every carrot counts double for 9 seconds.
+- **The Hawk** (from day 2): a screech, a thump, and a winged shadow wheels overhead, then dives. Hide in long grass, against a boulder, in the burrow, or just **freeze** (stop moving). Caught in the open, you tumble and drop half your carrots (pick them back up). Dodge it for +3.
+- **Shooting stars** fall at dusk and land as star-carrots worth 3: tempting, with dark coming.
+- **The Great Turnip** heaves out of the ground every third day. Bring both rabbits to it, then tap as fast as you can (or press Enter) to pull it free in a shower of carrots.
+- **Kits**: finish a day with 2+ stars and a baby rabbit is born. Kits follow their mother (the big rabbit) in a line, binky when she does, and add +1 to every haul you bank. Up to 8.
+
 ## How to play
 - **Swipe / drag** anywhere: the active rabbit hops that way while you hold. A quick flick sends it a short way.
 - **Tap / click** a spot: the active rabbit hops there.

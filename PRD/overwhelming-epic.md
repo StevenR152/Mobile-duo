@@ -30,24 +30,29 @@
 10. Still 60fps, monochrome, one-handed portrait.
 
 **Acceptance criteria**
-- [ ] Day card shows each day with the right subtitle (R2).
-- [ ] 3 quick carrots start a frenzy: 6 carrots appear, double points, banner, it ends after 9s (R3).
-- [ ] Forced hawk: a frozen rabbit is safe and gets +3; a moving rabbit in the open tumbles and drops half its stash as carrots (R4).
-- [ ] Forced dusk: star-carrots land near the rabbit and give 3 (R5).
-- [ ] Day 3: turnip appears; both tugging + taps pull it; carrots fountain out (R6).
-- [ ] 2-star day adds a kit that follows the rabbit, persists after reload (R7).
-- [ ] New journal pages unlock (R8); sounds fire on their events (R9).
-- [ ] No console errors; ~60fps with 8 kits during a frenzy; monochrome (R1, R10).
+- [x] Day card shows each day with the right subtitle (R2).
+- [x] 3 quick carrots start a frenzy: 6 carrots appear, double points, banner, it ends after 9s (R3).
+- [x] Forced hawk: a frozen rabbit is safe and gets +3; a moving rabbit in the open tumbles and drops half its stash as carrots (R4).
+- [x] Forced dusk: star-carrots land near the rabbit and give 3 (R5).
+- [x] Day 3: turnip appears; both tugging + taps pull it; carrots fountain out (R6).
+- [x] 2-star day adds a kit that follows the rabbit, persists after reload (R7).
+- [x] New journal pages unlock (R8); sounds fire on their events (R9).
+- [x] No console errors; ~60fps with 8 kits during a frenzy; monochrome (R1, R10).
 
 **Constraints** — `index.html`, `game.js`, `README.md`; no libraries, image or audio files.
 
 **Open questions** — None (user: "use your imagination").
 
+## Decisions
+- Kits follow the big rabbit's trail (their mother) whichever rabbit you control, so they cross stones and the log where she did.
+- The turnip can be pumped by tapping anywhere while both rabbits grip it; taps then don't move the rabbit.
+- Verified in headless Chromium with iPhone 13 emulation, not on a real device; sounds checked by event wiring, not by ear.
+
 **Tasks**
-- [ ] Juice layer: shake, slow-mo, zoom, splats, day card.
-- [ ] Frenzy.
-- [ ] Hawk.
-- [ ] Shooting stars.
-- [ ] Great Turnip.
-- [ ] Kits + save.
-- [ ] Journal pages, sounds, README; verify; push.
+- [x] Juice layer: shake, slow-mo, zoom, splats, day card.
+- [x] Frenzy.
+- [x] Hawk.
+- [x] Shooting stars.
+- [x] Great Turnip.
+- [x] Kits + save.
+- [x] Journal pages, sounds, README; verify; push.

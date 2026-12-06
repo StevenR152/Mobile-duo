@@ -407,7 +407,7 @@
     }
     r.still = 0; r.didGroom = false;
   }
-  function binky(r) { startAction(r, 'binky', 0.55, { lock: true, onEnd: () => landDust(r) }); note('binky'); }
+  function binky(r) { startAction(r, 'binky', 0.55, { lock: true, onEnd: () => landDust(r) }); note('binky:' + r.name); }
   // Send a rabbit to sit beside another; follows it if it moves.
   function goBeside(r, to, then) { r.auto = { to, then, t: 0 }; }
 
@@ -534,7 +534,7 @@
     r.x = BURROW.x; r.y = BURROW.y; r.vx = r.vy = 0; r.target = null; r.route = null; r.auto = null; r.hopping = false;
     for (let i = 0; i < 6; i++) addPart({ type: 'crumb', x: BURROW.x + rr(-8, 8), y: BURROW.y - 4, vx: rr(-70, 70), vy: rr(-110, -50), dur: 0.5 });
     note('home:' + r.name);
-    if (stash > 0) { award(stash, 'home!', BURROW.x, BURROW.y - 46); note('bank:' + stash); setStash(0); }
+    if (stash > 0) { award(stash + kits.length, kits.length ? `home! family +${kits.length}` : 'home!', BURROW.x, BURROW.y - 46); note('bank:' + stash); setStash(0); }
     if (isHome(other(r))) {
       for (let i = 0; i < 3; i++) addPart({ type: 'heart', x: BURROW.x + rr(-12, 12), y: BURROW.y - 30, dur: 1.6, s: rr(5, 7), delay: i * 0.3 });
       note('homeTogether');
@@ -622,7 +622,7 @@
     const prevH = r.height;
     if (r.hopping) {
       const before = r.phase;
-      r.phase += dt * r.hopRate;
+      r.phase += dt * r.hopRate * (frenzy ? 1.25 : 1);
       if (before < LAND && r.phase >= LAND) { r.squash = 1; landDust(r); stampPrints(r, true); puddleSplash(r); hopSound(r); }
       if (r.phase >= 1) {
         r.hops++; stampPrints(r, false);
@@ -631,16 +631,16 @@
     }
     const air = r.hopping ? flight(r.phase) : 0;
     const B = r.action;
-    if (B && (B.type === 'binky' || B.type === 'perk' || B.type === 'leap')) {
+    if (B && (B.type === 'binky' || B.type === 'perk' || B.type === 'leap' || B.type === 'tumble')) {
       const k = Math.min(1, B.t / B.dur);
-      r.height = Math.sin(k * Math.PI) * (B.type === 'binky' ? r.hopH * 1.9 : B.type === 'leap' ? r.hopH * 1.6 + 6 : 5) * r.scale;
+      r.height = Math.sin(k * Math.PI) * (B.type === 'binky' ? r.hopH * 1.9 : B.type === 'tumble' ? 22 : B.type === 'leap' ? r.hopH * 1.6 + 6 : 5) * r.scale;
     } else if (B && B.lock) r.height = lerp(r.height, 0, Math.min(1, dt * 20));
     else r.height = air * r.hopH * r.scale;
     r.hopVel = (r.height - prevH) / Math.max(dt, 1e-3);
 
     // Ground speed peaks mid-air: that's what makes it read as hopping, not sliding.
     // Covers ground only while airborne; the gather after landing is nearly still.
-    const speed = r.hopping ? r.speed * (0.1 + 1.45 * air) : 0;
+    const speed = r.hopping ? r.speed * (frenzy ? 1.3 : 1) * (0.1 + 1.45 * air) : 0;
     let mx = dx, my = dy;
     if (!wantsMove && r.hopping) { const s = Math.hypot(r.vx, r.vy); if (s > 1) { mx = r.vx / s; my = r.vy / s; } }
     r.vx = lerp(r.vx, mx * speed, Math.min(1, dt * 12));
@@ -881,6 +881,7 @@
       case 'tug': tilt = -0.32 + Math.sin(A.t * 28) * 0.04; headDx = -2; paw = [21, -13]; heel = [-15, -2]; toe = [-4, -1.8]; eyes = 'closed'; break;
       case 'leap': eyes = k > 0.2 && k < 0.8 ? 'wide' : 'open'; break;
       case 'nope': headDx = Math.sin(A.t * 30) * 1.5; headDy = 2; paw = [15 + Math.sin(A.t * 40) * 2, -9]; eyes = 'closed'; break;
+      case 'tumble': tilt = -k * Math.PI * 2; eyes = 'closed'; break;
       case 'shake': tilt = Math.sin(A.t * 42) * 0.14; headDx = Math.sin(A.t * 42 + 1) * 1.6; eyes = 'closed'; stY = 0.96; break;
     }
     if (r.blink > 0 && eyes === 'open') eyes = 'closed';
@@ -1084,13 +1085,16 @@
     addPart({ type: 'burst', x: c.x, y: c.y - 18, dur: 0.7, ...burstShape(9, 6), big: 1 });
     streak = now - lastCollect < 5 ? streak + 1 : 1;
     lastCollect = now;
-    award(streak, streak > 1 ? '×' + streak : '', c.x, c.y - 44);
+    const mult = frenzy ? 2 : 1, special = c.frenzy || c.star || c.drop;
+    award(streak * mult + (c.star ? 2 : 0), c.star ? 'star carrot!' : streak > 1 ? '×' + streak + (frenzy ? ' ×2' : '') : frenzy ? '×2' : '', c.x, c.y - 44);
+    if (frenzy || c.star) { punch(0.03); shake(0.08); }
     r.target = null; r.auto = null; r.action = null;
     r.facing = Math.sign(c.x - r.x) || r.facing;
     startAction(r, 'munch', 0.45, { lock: true, onEnd: () => binky(r) });
     for (let i = 0; i < 6; i++) addPart({ type: 'crumb', x: r.x + 18 * r.facing * r.scale, y: r.y - 18 * r.scale, vx: rr(-60, 60), vy: rr(-120, -40), dur: rr(0.4, 0.7) });
     note('collect:' + r.name);
-    setStash(stash + 1);
+    if (c.star) note('star');
+    setStash(stash + (c.star ? 3 : 1));
     const o = other(r), d = dist(o, r);
     if (!isAsleep(o) && !isBusy(o)) {
       if (d < 110) {
@@ -1100,7 +1104,8 @@
         note('share');
       } else if (d < 240) { o.pendingBinky = 0.7; note('joy'); }
     }
-    spawnCarrot();
+    if (!special) spawnCarrot();
+    if (streak >= 3 && !frenzy && mode === 'play') startFrenzy();
   }
 
   // ---------- giant carrot ----------
@@ -1111,7 +1116,8 @@
       if (rabbits.some(r => Math.hypot(r.x - x, r.y - y) < 350)) continue;
       if (carrots.some(c => Math.hypot(c.x - x, c.y - y) < 120)) continue;
       if (!clearOfFeatures(x, y, 30) || !clearOfFeatures(x - 50, y, 14) || !clearOfFeatures(x + 50, y, 14) || nearCrossing(x, y, 60)) continue;
-      giant = { x, y, progress: 0, tuggers: 0, born: 0 };
+      giant = { x, y, progress: 0, tuggers: 0, born: 0, turnip: isTurnipDay() && !turnipDone };
+      if (giant.turnip) { toast('<b>The Great Turnip rises!</b><br>Bring both rabbits to it, then tap like mad.', 4000); shake(0.4); sfx.play('boom'); }
       note('giant-spawn');
       return;
     }
@@ -1129,7 +1135,8 @@
       if (r.action && r.action.type === 'tug') n++;
     }
     giant.tuggers = n;
-    if (n === 2) giant.progress += dt / 1.1;
+    if (giant.turnip) { if (giant.progress < 1) giant.progress = Math.max(0, giant.progress - dt * (n === 2 ? 0.1 : 0.3)); }
+    else if (n === 2) giant.progress += dt / 1.1;
     else giant.progress = Math.max(0, giant.progress - dt * 0.6);
     if (n === 1) {
       // Straining alone: little sweat drops, and a look over at the partner.
@@ -1140,7 +1147,8 @@
     }
     if (giant.progress >= 1) {
       const g = giant; giant = null; giantT = 45;
-      addPart({ type: 'burst', x: g.x, y: g.y - 30, dur: 1, ...burstShape(16, 12), big: 2 });
+      if (g.turnip) turnipPopped(g); else { shake(0.4); slowmo(0.5); punch(0.08); }
+      addPart({ type: 'burst', x: g.x, y: g.y - 30, dur: 1, ...burstShape(16, 12), big: g.turnip ? 4 : 2 });
       addPart({ type: 'flyingCarrot', x: g.x, y: g.y, dur: 1.1 });
       for (const r of rabbits) { r.action = null; r.pendingBinky = 0.05 + rabbits.indexOf(r) * 0.15; }
       for (let i = 0; i < 3; i++) addPart({ type: 'heart', x: g.x + rr(-20, 20), y: g.y - 60, dur: 1.6, s: rr(5, 8), delay: 0.2 + i * 0.2 });
@@ -1150,6 +1158,7 @@
     }
   }
   function drawGiant(t) {
+    if (giant.turnip) { drawTurnip(giant, t); return; }
     const g = giant, p = g.progress;
     const wob = g.tuggers ? Math.sin(t * 30) * (g.tuggers === 2 ? 2.5 : 1) : 0;
     ctx.save(); ctx.translate(g.x + wob, g.y);
@@ -1528,7 +1537,18 @@
           for (const d of p.dots) { ctx.beginPath(); ctx.arc(p.x + Math.cos(d.a) * d.d * (0.6 + e) * sc, p.y + Math.sin(d.a) * d.d * (0.6 + e) * sc, d.s, 0, Math.PI * 2); ctx.fill(); }
           break;
         }
-        case 'flyingCarrot': {
+        case 'splat': {
+          ctx.globalAlpha = k < 0.15 ? 1 : 1 - (k - 0.15) / 0.85;
+          const g = Math.min(1, k * 8);
+          for (const b of p.blobs) { ctx.beginPath(); ctx.arc(p.x + b.x * g, p.y + b.y * g, b.r, 0, Math.PI * 2); ctx.fill(); }
+          break;
+        }
+        case 'flyingCarrot': if (p.small) {
+          ctx.globalAlpha = 1 - k;
+          ctx.save(); ctx.translate(p.x + (p.tx || 40) * k, p.y - 20 - Math.sin(k * Math.PI) * 120); ctx.rotate(k * 8);
+          ctx.fillStyle = PAPER; ctx.lineWidth = 1.6; drawCarrotShape(-10, 5, 18); ctx.restore();
+          break;
+        } else {
           ctx.globalAlpha = 1 - k * k;
           ctx.save(); ctx.translate(p.x + k * 20, p.y - 30 - Math.sin(k * Math.PI) * 90); ctx.rotate(k * 5);
           ctx.fillStyle = PAPER; ctx.lineWidth = 2.2; drawCarrotShape(-30, 16, 60); drawLeaves(-30, 2, 0, 1 - k * k);
@@ -1549,7 +1569,7 @@
     const y = WORLD_H <= vh ? WORLD_H / 2 : clamp(r.y - 20 - (mode === 'title' ? vh * 0.3 : 0), vh / 2, WORLD_H - vh / 2);
     return { x, y };
   }
-  const screenToWorld = (sx, sy) => ({ x: sx - vw / 2 + cam.x, y: sy - vh / 2 + cam.y });
+  const screenToWorld = (sx, sy) => ({ x: (sx - vw / 2) / camZ + cam.x, y: (sy - vh / 2) / camZ + cam.y });
 
   // ---------- input ----------
   const keys = new Set();
@@ -1583,6 +1603,7 @@
     if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) swap(); return; }
     const k = e.key.toLowerCase();
     if (k === 'c' && !e.repeat) { callOther(); return; }
+    if ((k === 'enter' || k === 'e') && !e.repeat && turnipTugging()) { pumpTurnip(); return; }
     if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd'].includes(k)) {
       e.preventDefault(); keys.add(k); rabbits[active].target = null; firstMove();
     }
@@ -1594,6 +1615,7 @@
     sfx.init();
     if (swipe || mode !== 'play') return;
     e.preventDefault();
+    if (turnipTugging()) { pumpTurnip(); return; }
     canvas.setPointerCapture?.(e.pointerId);
     swipe = { id: e.pointerId, sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, t0: performance.now(), moved: false };
   });
@@ -1675,6 +1697,7 @@
 
   // ---------- sound: everything synthesised with WebAudio ----------
   const sfx = (() => {
+    let tempo = 1;
     let ac = null, master = null, muted = false, noiseBuf = null, rainG = null, windG = null, windF = null, nextNote = 0;
     function init() {
       if (ac) { if (ac.state === 'suspended') ac.resume(); return; }
@@ -1748,11 +1771,12 @@
       if (!music || muted || now < nextNote) return;
       // Soft generative music: a major pentatonic by day, slower and minor at night.
       const night = wash > 0.5, scale = night ? NIGHT : DAYS;
-      nextNote = now + (night ? 0.95 : 0.62) * (Math.random() < 0.25 ? 2 : 1);
+      nextNote = now + (night ? 0.95 : 0.62) * (Math.random() < 0.25 ? 2 : 1) / tempo;
       if (Math.random() < (night ? 0.5 : 0.65)) tone(scale[Math.floor(Math.random() * scale.length)] * (Math.random() < 0.3 ? 0.5 : 1), night ? 1.8 : 1.2, { vol: 0.04, a: 0.05 });
     }
     return {
       init, update, play: (n, ...a) => { if (sounds[n]) sounds[n](...a); },
+      add(n, fn) { sounds[n] = (...a) => fn({ tone, noise }, ...a); }, set tempo(v) { tempo = v; },
       get muted() { return muted; }, get ready() { return !!ac; },
       setMuted(v) { muted = v; if (master) master.gain.value = v ? 0 : 0.8; },
     };
@@ -1760,12 +1784,12 @@
 
   // ---------- save ----------
   const SAVE_KEY = 'two-rabbits-ink-v1';
-  let save = { day: 1, best: 0, total: 0, stars: 0, journal: {}, muted: false, tutorialDone: false };
+  let save = { day: 1, best: 0, total: 0, stars: 0, journal: {}, muted: false, tutorialDone: false, kits: 0 };
   try {
     const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
     if (s && typeof s === 'object') {
       save.day = Math.max(1, Math.floor(+s.day) || 1); save.best = +s.best || 0; save.total = +s.total || 0; save.stars = +s.stars || 0;
-      save.journal = s.journal && typeof s.journal === 'object' ? s.journal : {}; save.muted = !!s.muted; save.tutorialDone = !!s.tutorialDone;
+      save.journal = s.journal && typeof s.journal === 'object' ? s.journal : {}; save.muted = !!s.muted; save.tutorialDone = !!s.tutorialDone; save.kits = clamp(Math.floor(+s.kits) || 0, 0, 8);
     }
   } catch (e) { /* storage unavailable: play without saving */ }
   function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { /* ignore */ } }
@@ -1846,6 +1870,7 @@
     setStash(0); streak = 0;
     cam.x = camTarget().x; cam.y = camTarget().y;
     updateGoal();
+    setupEpicDay();
     if (!(day === 1 && !save.tutorialDone)) toast(`<b>Day ${day}</b><br>Bring home ${goalFor(day)} carrots before dark. Bonus: ${bonus.text}.`, 4200);
   }
   function updateDay(dt) {
@@ -1895,6 +1920,14 @@
       const b = document.createElement('span'); b.textContent = ok ? '★' : '–';
       row.append(a, b); deEl.rows.append(row);
     }
+    if (stars >= 2 && save.kits < 8) {
+      save.kits++; persist(); syncKits();
+      const row = document.createElement('div'); row.className = 'starrow kitrow';
+      const a = document.createElement('span'); a.textContent = `A kit is born! ${save.kits} in the family`;
+      const b = document.createElement('span'); b.textContent = '♥';
+      row.append(a, b); deEl.rows.append(row);
+      note('kit');
+    }
     deEl.best.textContent = `Best day: ${save.best} carrots · ${save.stars} stars so far`;
     sfx.play('dayend');
     note('dayend');
@@ -1940,8 +1973,9 @@
   const EVENT_SOUND = { boop: 'boop', collect: 'munch', binky: 'binky', leap: 'leap', stone: 'plop', nope: 'nope', bank: 'bank', giant: 'giant',
     call: 'call', dandelion: 'puff', shake: 'shake', splash: 'splash', leapfrog: 'binky', groom: 'heart', snuggle: 'heart', reunion: 'binky', homeTogether: 'heart' };
   function onEvent(e) {
-    if (mode !== 'play') return;
+    if (mode !== 'play' && e !== 'kit') return;
     const base = e.split(':')[0];
+    epicEvent(e, base);
     if (EVENT_SOUND[base]) sfx.play(EVENT_SOUND[base]);
     if (base === 'bank') { dayBanked += +e.split(':')[1] || 0; updateGoal(); }
     const pg = PAGES.find((p) => p.ev === base);
@@ -1974,12 +2008,13 @@
     rabbits[0].x = BURROW.x - 20; rabbits[1].x = BURROW.x + 22; rabbits[1].y = rabbits[0].y + 2;
     for (const r of rabbits) { sleep(r); r.snuggle = true; }
     rain = null; gust = null; puddles.length = 0; clock = 0;
+    frenzy = null; hawk = null; shoots.length = 0; placeKits(true);
     cam.x = camTarget().x; cam.y = camTarget().y;
     refreshSoundLabels();
   }
   function startGame(fresh) {
     sfx.init(); sfx.play('click');
-    if (fresh) { save.day = 1; save.total = 0; save.stars = 0; persist(); }
+    if (fresh) { save.day = 1; save.total = 0; save.stars = 0; save.kits = 0; persist(); }
     day = save.day; score = save.total; scoreEl.textContent = score;
     setMode('play');
     setupDay();
@@ -2039,6 +2074,417 @@
     ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(cx - 30, hy); ctx.lineTo(cx + 30, hy); ctx.stroke();
   }
 
+  // ---------- epic: game feel (shake, slow-mo, zoom punches, ink splats) ----------
+  let trauma = 0, slowT = 0, zoomP = 0, camZ = 1, shakeX = 0, shakeY = 0;
+  const shake = (a) => { trauma = Math.min(1, trauma + a); };
+  const slowmo = (s) => { slowT = Math.max(slowT, s); };
+  const punch = (z) => { zoomP = Math.max(zoomP, z); };
+  function timeScale() { return slowT > 0 ? 0.3 : 1; }
+  function updateJuice(rdt, t) {
+    slowT = Math.max(0, slowT - rdt);
+    trauma = Math.max(0, trauma - rdt * 1.4);
+    zoomP = Math.max(0, zoomP - rdt * 0.35);
+    const s = trauma * trauma * 16;
+    shakeX = s * Math.sin(t * 67.1) * Math.cos(t * 13.3); shakeY = s * Math.sin(t * 59.7 + 1.3);
+    const want = 1 + zoomP + (frenzy ? 0.05 : 0) + (slowT > 0 ? 0.06 : 0);
+    camZ = lerp(camZ, want, Math.min(1, rdt * 6));
+  }
+  function splat(x, y, n, size) {
+    const blobs = [];
+    for (let i = 0; i < n; i++) { const a = rand() * Math.PI * 2, d = rr(0.2, 1) * size; blobs.push({ x: Math.cos(a) * d, y: Math.sin(a) * d * 0.6, r: rr(1.5, 5) * (1.2 - d / size) + 1 }); }
+    addPart({ type: 'splat', x, y, blobs, dur: 1.4 });
+  }
+
+  // Day title card: a brush stroke with the day's promise.
+  const dayCard = document.getElementById('daycard');
+  function showDayCard() {
+    const subs = ['The meadow hums', 'Something rustles in the long grass', 'Carrots, carrots everywhere', 'A breeze off the river', 'The clover is sweet today'];
+    let sub = subs[(day * 7) % subs.length];
+    if (day === 1) sub = 'Two rabbits wake';
+    else if (day % 3 === 0) sub = 'The Great Turnip stirs…';
+    else if (day === 2) sub = 'A hawk circles overhead…';
+    else if (kits.length && day % 2 === 0) sub = 'The family grows';
+    dayCard.querySelector('.dc-day').textContent = `Day ${day}`;
+    dayCard.querySelector('.dc-sub').textContent = sub;
+    dayCard.classList.remove('on'); void dayCard.offsetWidth; dayCard.classList.add('on');
+    sfx.play('fanfare');
+  }
+
+  // ---------- Binky Frenzy ----------
+  let frenzy = null;
+  const FRENZY_LEN = 9;
+  function startFrenzy() {
+    const a = rabbits[active];
+    frenzy = { t: 0 };
+    shake(0.5); punch(0.12); slowmo(0.35);
+    splat(a.x, a.y - 20, 22, 70);
+    let made = 0;
+    for (let tries = 0; tries < 120 && made < 6; tries++) {
+      const ang = rand() * Math.PI * 2, d = rr(90, 200), x = clamp(a.x + Math.cos(ang) * d, 40, WORLD_W - 40), y = clamp(a.y + Math.sin(ang) * d * 0.8, 60, WORLD_H - 40);
+      if (!walkable(x, y) || inRock(x, y) || inWater(x, y)) continue;
+      carrots.push({ x, y, reveal: 1, sway: rand() * 6, grass: [], scentT: 9, frenzy: true });
+      addPart({ type: 'burst', x, y: y - 14, dur: 0.6, ...burstShape(8, 5), big: 1, delay: made * 0.08 });
+      made++;
+    }
+    for (const r of rabbits) if (!isHome(r) && !isAsleep(r)) r.pendingBinky = 0.1 + rand() * 0.3;
+    note('frenzy');
+  }
+  function updateFrenzy(dt) {
+    if (!frenzy) return;
+    frenzy.t += dt;
+    if (frenzy.t >= FRENZY_LEN) {
+      frenzy = null;
+      for (let i = carrots.length - 1; i >= 0; i--) if (carrots[i].frenzy) { addPart({ type: 'burst', x: carrots[i].x, y: carrots[i].y - 10, dur: 0.5, ...burstShape(6, 3), big: 0.7 }); carrots.splice(i, 1); }
+    }
+  }
+  function drawFrenzyFrame(t) {
+    if (!frenzy) return;
+    const k = frenzy.t, fade = Math.min(1, k * 4, (FRENZY_LEN - k) * 2);
+    // Ink speed lines rushing in from the edges.
+    ctx.strokeStyle = INK; ctx.lineCap = 'round';
+    const cx = vw / 2, cy = vh / 2, R = Math.hypot(vw, vh) / 2;
+    const seed = Math.floor(t * 20);
+    for (let i = 0; i < 46; i++) {
+      const h = Math.sin(seed * 12.9898 + i * 78.233) * 43758.5453, f = h - Math.floor(h);
+      const a = i / 46 * Math.PI * 2 + f * 0.12, r0 = R * (0.72 + f * 0.18), r1 = R * 1.05;
+      ctx.globalAlpha = 0.55 * fade; ctx.lineWidth = 1 + f * 3;
+      ctx.beginPath(); ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0); ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    // Banner, then a shrinking timer stroke.
+    const pop = k < 0.4 ? 1 + (0.4 - k) * 2.5 : 1 + Math.sin(t * 9) * 0.03;
+    const by = Math.max(210, vh * 0.27);
+    ctx.save(); ctx.translate(cx, by); ctx.scale(pop, pop); ctx.rotate(-0.05);
+    ctx.font = 'italic bold 34px Georgia, serif'; ctx.textAlign = 'center';
+    ctx.lineWidth = 7; ctx.strokeStyle = PAPER; ctx.globalAlpha = fade; ctx.strokeText('BINKY FRENZY!', 0, 0);
+    ctx.fillStyle = INK; ctx.fillText('BINKY FRENZY!', 0, 0);
+    ctx.restore();
+    const w = 150 * (1 - k / FRENZY_LEN);
+    ctx.globalAlpha = fade; ctx.lineWidth = 5; ctx.strokeStyle = INK;
+    ctx.beginPath(); ctx.moveTo(cx - w / 2, by + 18); ctx.lineTo(cx + w / 2, by + 18); ctx.stroke();
+    ctx.font = 'italic 16px Georgia, serif'; ctx.textAlign = 'center'; ctx.lineWidth = 5; ctx.strokeStyle = PAPER; ctx.strokeText('every carrot ×2', cx, by + 40); ctx.fillStyle = INK; ctx.fillText('every carrot ×2', cx, by + 40);
+    ctx.globalAlpha = 1;
+  }
+
+  // ---------- the Hawk ----------
+  let hawk = null, hawkT = Infinity;
+  function hawkSafe(r) {
+    if (isHome(r)) return 'home';
+    if (inPatch(r.x, r.y)) return 'grass';
+    if (rocks.some(o => Math.hypot(r.x - o.x, (r.y - o.y) * 1.6) < o.r * 1.1 + 26)) return 'rock';
+    if (!r.hopping && r.still > 0.6 && !(r.action && r.action.type === 'leap')) return 'freeze';
+    return null;
+  }
+  function startHawk() {
+    hawk = { phase: 'warn', t: 0, ang: rand() * Math.PI * 2, judged: new Set() };
+    sfx.play('screech');
+    for (const r of rabbits) {
+      if (isHome(r)) continue;
+      if (isAsleep(r)) interrupt(r);
+      addPart({ type: 'text', x: r.x, y: r.y - 50 * r.scale, str: '!', size: 30, dur: 1.4 });
+      addPart({ type: 'ring', x: r.x, y: r.y, dur: 0.6 });
+      r.squash = 1;
+    }
+    shake(0.25);
+    sfx.play('thump'); note('thump');
+    toast('<b>A hawk!</b><br>Hide in long grass, by a rock, in the burrow, or <b>freeze</b>!', 2600);
+  }
+  function updateHawk(dt) {
+    if (!hawk) {
+      if (day >= 2 && clock < DUSK_AT - 8 && !turnipTugging()) { hawkT -= dt; if (hawkT <= 0) startHawk(); }
+      return;
+    }
+    hawk.t += dt;
+    const a = rabbits[active];
+    if (hawk.phase === 'warn') {
+      hawk.ang += dt * 1.6;
+      if (hawk.t > 1.2 && hawk.t - dt <= 1.2) sfx.play('thump');
+      if (hawk.t >= 2.6) {
+        // Dive through where the active rabbit is right now.
+        const dir = rand() * Math.PI * 2, L = 900;
+        hawk.phase = 'sweep'; hawk.t = 0;
+        hawk.tx = a.x; hawk.ty = a.y; hawk.dx = Math.cos(dir); hawk.dy = Math.sin(dir) * 0.7;
+        hawk.x0 = a.x - hawk.dx * L; hawk.y0 = a.y - hawk.dy * L; hawk.L = L;
+        sfx.play('dive');
+      }
+      return;
+    }
+    const k = hawk.t / 1.3;
+    hawk.x = hawk.x0 + hawk.dx * hawk.L * 2 * k; hawk.y = hawk.y0 + hawk.dy * hawk.L * 2 * k;
+    for (const r of rabbits) {
+      if (hawk.judged.has(r) || Math.hypot(r.x - hawk.x, (r.y - hawk.y) * 1.2) > 70) continue;
+      hawk.judged.add(r);
+      const why = hawkSafe(r);
+      if (why) {
+        if (why !== 'home') {
+          award(3, why === 'freeze' ? 'froze! close call!' : 'hidden! close call!', r.x, r.y - 60 * r.scale);
+          slowmo(0.7); punch(0.06);
+          if (why === 'freeze') note('freeze');
+          note('dodge');
+        }
+      } else {
+        // Caught in the open: a tumble and half the stash goes flying.
+        r.action = null; r.target = null; r.route = null; r.auto = null;
+        startAction(r, 'tumble', 0.9, { lock: true, onEnd: () => landDust(r) });
+        shake(0.7); splat(r.x, r.y - 10, 14, 40);
+        const n = Math.floor(stash / 2);
+        if (n > 0) {
+          setStash(stash - n);
+          for (let i = 0; i < n; i++) {
+            for (let tries = 0; tries < 30; tries++) {
+              const ang = rand() * Math.PI * 2, d = rr(40, 100), x = r.x + Math.cos(ang) * d, y = r.y + Math.sin(ang) * d * 0.7;
+              if (!walkable(x, y) || inRock(x, y) || inWater(x, y)) continue;
+              carrots.push({ x, y, reveal: 1, sway: rand() * 6, grass: [], scentT: 9, drop: true });
+              addPart({ type: 'flyingCarrot', x: r.x, y: r.y, dur: 0.6, small: true });
+              break;
+            }
+          }
+          addPart({ type: 'text', x: r.x, y: r.y - 70 * r.scale, str: `dropped ${n}!`, size: 16, dur: 1.4 });
+        }
+        sfx.play('nope'); note('caught');
+      }
+    }
+    if (k >= 1) { hawk = null; hawkT = rr(40, 65); }
+  }
+  function drawBird(x, y, ang, s, flap, alpha) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(ang); ctx.scale(s, s);
+    ctx.globalAlpha = alpha; ctx.fillStyle = INK;
+    const f = Math.sin(flap) * 0.18;
+    ctx.beginPath();
+    ctx.moveTo(26, 0);                               // beak
+    ctx.quadraticCurveTo(16, -5, 8, -4);
+    ctx.quadraticCurveTo(0, -50 * (1 - f), -18, -62 * (1 - f)); // left wing tip
+    ctx.quadraticCurveTo(-10, -30, -10, -6);
+    ctx.lineTo(-30, -10); ctx.lineTo(-34, 0); ctx.lineTo(-30, 10); // tail
+    ctx.lineTo(-10, 6);
+    ctx.quadraticCurveTo(-10, 30, -18, 62 * (1 - f));
+    ctx.quadraticCurveTo(0, 50 * (1 - f), 8, 4);
+    ctx.quadraticCurveTo(16, 5, 26, 0);
+    ctx.fill();
+    ctx.restore(); ctx.globalAlpha = 1;
+  }
+  function drawHawk(t) {
+    if (!hawk) return;
+    const a = rabbits[active];
+    if (hawk.phase === 'warn') {
+      // Circling high above: a small shadow wheeling round, growing darker.
+      const k = hawk.t / 2.6, R = 230 - k * 60;
+      const x = a.x + Math.cos(hawk.ang) * R, y = a.y + Math.sin(hawk.ang) * R * 0.6;
+      drawBird(x, y, hawk.ang + Math.PI / 2, 0.7 + k * 0.4, t * 6, 0.12 + 0.18 * k);
+    } else drawBird(hawk.x, hawk.y, Math.atan2(hawk.dy, hawk.dx), 2.1, t * 9, 0.32);
+  }
+
+  // ---------- shooting stars ----------
+  const shoots = [];
+  let starT = 3;
+  function updateStars(dt) {
+    for (let i = shoots.length - 1; i >= 0; i--) {
+      const s = shoots[i]; s.t += dt;
+      if (s.t >= 0.7) {
+        shoots.splice(i, 1);
+        carrots.push({ x: s.x, y: s.y, reveal: 1, sway: rand() * 6, grass: [], scentT: 9, star: true });
+        addPart({ type: 'burst', x: s.x, y: s.y - 16, dur: 0.7, ...burstShape(10, 8), big: 1.2 });
+        sfx.play('twinkle');
+      }
+    }
+    if (clock < DUSK_AT) return;
+    starT -= dt;
+    if (starT > 0 || carrots.filter(c => c.star).length + shoots.length >= 4) return;
+    starT = rr(2.5, 4.5);
+    const a = rabbits[active];
+    for (let tries = 0; tries < 30; tries++) {
+      const ang = rand() * Math.PI * 2, d = rr(80, 240), x = a.x + Math.cos(ang) * d, y = a.y + Math.sin(ang) * d * 0.75;
+      if (x < 40 || x > WORLD_W - 40 || y < 60 || y > WORLD_H - 40 || !walkable(x, y) || inRock(x, y) || inWater(x, y)) continue;
+      shoots.push({ x, y, t: 0, dir: rand() < 0.5 ? -1 : 1 });
+      sfx.play('whoosh');
+      return;
+    }
+  }
+  function starPath(x, y, r1, r2, rot) {
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) { const a = rot + i * Math.PI / 5 - Math.PI / 2, r = i % 2 ? r2 : r1; ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); }
+    ctx.closePath();
+  }
+  function drawShoots() {
+    for (const s of shoots) {
+      const k = s.t / 0.7, sx = s.x - s.dir * 420 * (1 - k), sy = s.y - 520 * (1 - k);
+      ctx.strokeStyle = INK; ctx.lineCap = 'round';
+      for (let j = 0; j < 4; j++) { ctx.globalAlpha = 0.7 - j * 0.15; ctx.lineWidth = 3 - j * 0.6; ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + s.dir * (40 + j * 30), sy + 50 + j * 36); ctx.stroke(); }
+      ctx.globalAlpha = 1; ctx.fillStyle = PAPER; ctx.lineWidth = 1.8;
+      starPath(sx, sy, 9, 4, k * 6); ctx.fill(); ctx.stroke();
+    }
+  }
+  // Star-carrots glitter: a slowly spinning star over the leaves.
+  function drawStarMark(c, t) {
+    ctx.save(); ctx.fillStyle = PAPER; ctx.strokeStyle = INK; ctx.lineWidth = 1.6;
+    const p = 1 + Math.sin(t * 6 + c.sway) * 0.15;
+    starPath(c.x, c.y - 44, 8 * p, 3.5 * p, t * 1.5); ctx.fill(); ctx.stroke();
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 3; i++) { const a = t * 2 + i * 2.1, x = c.x + Math.cos(a) * 20, y = c.y - 30 + Math.sin(a) * 12; ctx.beginPath(); ctx.moveTo(x - 3, y); ctx.lineTo(x + 3, y); ctx.moveTo(x, y - 3); ctx.lineTo(x, y + 3); ctx.stroke(); }
+    ctx.restore();
+  }
+
+  // ---------- the Great Turnip ----------
+  const isTurnipDay = () => day % 3 === 0;
+  let turnipDone = false;
+  const turnipTugging = () => !!(giant && giant.turnip && giant.tuggers === 2);
+  function pumpTurnip() {
+    giant.progress += 0.07;
+    giant.kick = 1; shake(0.12);
+    addPart({ type: 'crumb', x: giant.x + rr(-30, 30), y: giant.y, vx: rr(-120, 120), vy: rr(-200, -80), dur: 0.6 });
+    sfx.play('heave');
+  }
+  function turnipPopped(g) {
+    turnipDone = true;
+    shake(1); slowmo(1.1); punch(0.15);
+    splat(g.x, g.y - 30, 30, 110);
+    for (let i = 0; i < 12; i++) {
+      for (let tries = 0; tries < 30; tries++) {
+        const ang = rand() * Math.PI * 2, d = rr(60, 170), x = g.x + Math.cos(ang) * d, y = g.y + Math.sin(ang) * d * 0.7;
+        if (!walkable(x, y) || inRock(x, y) || inWater(x, y)) continue;
+        carrots.push({ x, y, reveal: 1, sway: rand() * 6, grass: [], scentT: 9, drop: true });
+        addPart({ type: 'flyingCarrot', x: g.x, y: g.y, dur: 0.5 + i * 0.05, small: true, tx: x - g.x });
+        break;
+      }
+    }
+    award(10, 'THE GREAT TURNIP!', g.x, g.y - 110);
+    sfx.play('boom');
+    note('turnip');
+  }
+  function drawTurnip(g, t) {
+    const p = g.progress, wob = g.tuggers === 2 ? Math.sin(t * 40) * (2 + g.kick * 4) : g.tuggers ? Math.sin(t * 30) : 0;
+    ctx.save(); ctx.translate(g.x + wob, g.y); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = INK; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(0, 3, 52, 11, 0, Math.PI * 1.02, Math.PI * 1.98); ctx.stroke();
+    // Cracks in the soil spread as it loosens.
+    ctx.lineWidth = 1.2;
+    for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2 + 0.3, L = 20 + p * 40; ctx.globalAlpha = 0.3 + p * 0.6; ctx.beginPath(); ctx.moveTo(Math.cos(a) * 40, 4 + Math.sin(a) * 8); ctx.lineTo(Math.cos(a) * (40 + L * 0.5), 4 + Math.sin(a) * (8 + L * 0.2)); ctx.lineTo(Math.cos(a + 0.15) * (40 + L), 4 + Math.sin(a + 0.15) * (8 + L * 0.3)); ctx.stroke(); }
+    ctx.globalAlpha = 1;
+    const rise = -14 - p * 30, R = 34;
+    ctx.save(); ctx.beginPath(); ctx.rect(-80, -260, 160, 262); ctx.clip();
+    // Bulb: paper with an ink outline, hatched shadow on the lower half, a few root lines.
+    ctx.fillStyle = PAPER; ctx.lineWidth = 2.6;
+    ctx.beginPath(); ctx.moveTo(0, rise + R + 18); ctx.bezierCurveTo(-R * 1.5, rise + R, -R * 1.2, rise - R * 0.9, 0, rise - R * 0.85); ctx.bezierCurveTo(R * 1.2, rise - R * 0.9, R * 1.5, rise + R, 0, rise + R + 18); ctx.fill(); ctx.stroke();
+    ctx.lineWidth = 1;
+    for (let i = -4; i <= 4; i++) { ctx.beginPath(); ctx.moveTo(i * 7 - 4, rise + 8 + Math.abs(i) * 2); ctx.lineTo(i * 7 + 4, rise + 22 + Math.abs(i)); ctx.stroke(); }
+    ctx.restore();
+    // Huge leaves.
+    ctx.lineWidth = 2.2;
+    for (let k = -2; k <= 2; k++) {
+      const sw = Math.sin(t * 2 + k) * 0.08 + wob * 0.01, a = -Math.PI / 2 + k * 0.38 + sw, L = 70 - Math.abs(k) * 10;
+      const bx = 0, by = rise - R * 0.8, ex = bx + Math.cos(a) * L, ey = by + Math.sin(a) * L;
+      ctx.beginPath(); ctx.moveTo(bx, by); ctx.quadraticCurveTo(bx + Math.cos(a) * L * 0.4 + 8 * k, by + Math.sin(a) * L * 0.5, ex, ey); ctx.stroke();
+      ctx.save(); ctx.translate(ex, ey); ctx.rotate(a + Math.PI / 2); ctx.fillStyle = PAPER;
+      ctx.beginPath(); ctx.ellipse(0, 10, 11, 20, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, -8); ctx.lineTo(0, 28); ctx.stroke(); ctx.restore();
+    }
+    ctx.restore();
+    g.kick = Math.max(0, (g.kick || 0) - 0.08);
+  }
+  function drawTurnipPrompt(t) {
+    if (!turnipTugging()) return;
+    const cx = vw / 2, y = vh * 0.8, s = 1 + Math.abs(Math.sin(t * 8)) * 0.12;
+    ctx.save(); ctx.translate(cx, y); ctx.scale(s, s); ctx.rotate(Math.sin(t * 5) * 0.04);
+    ctx.font = 'italic bold 32px Georgia, serif'; ctx.textAlign = 'center';
+    ctx.lineWidth = 7; ctx.strokeStyle = PAPER; ctx.strokeText('TAP TAP TAP!', 0, 0); ctx.fillStyle = INK; ctx.fillText('TAP TAP TAP!', 0, 0);
+    ctx.restore();
+    ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.strokeRect(cx - 80, y + 14, 160, 12);
+    ctx.fillStyle = INK; ctx.fillRect(cx - 78, y + 16, 156 * Math.min(1, giant.progress), 8);
+  }
+
+  // ---------- kits: the growing family, trailing behind mother (the big rabbit) ----------
+  const kits = [];
+  const trail = [];
+  function makeKit(i) {
+    const k = makeRabbit({ name: 'kit', x: BURROW.x, y: BURROW.y + 60, scale: 0.4, floppy: i % 2 === 1, hopRate: 3.8, speed: 200, hopH: 8, facing: 1 });
+    k.idx = i; k.binkyDelay = 0; k.hidden = false;
+    return k;
+  }
+  function syncKits() { while (kits.length < save.kits) kits.push(makeKit(kits.length)); kits.length = Math.min(kits.length, save.kits); }
+  function placeKits(sleeping) {
+    syncKits(); trail.length = 0;
+    const m = rabbits[0];
+    kits.forEach((k, i) => {
+      const a = -0.6 + (i % 4) * 0.4, row = Math.floor(i / 4);
+      k.x = m.x - 26 - row * 18 - Math.abs(Math.sin(a)) * 6; k.y = m.y + 8 + (i % 4) * 9 - 12; k.facing = 1;
+      k.action = sleeping ? { type: 'sleep', t: 0, dur: Infinity } : null; k.hopping = false; k.height = 0; k.hidden = false;
+    });
+  }
+  function kitsBinky() { kits.forEach((k, i) => { if (!k.hidden && !k.action) k.binkyDelay = 0.12 + i * 0.09; }); }
+  function updateKits(dt, t) {
+    if (!kits.length) return;
+    const m = rabbits[0];
+    const last = trail[trail.length - 1];
+    if (!isHome(m) && (!last || Math.hypot(m.x - last.x, m.y - last.y) > 6)) { trail.push({ x: m.x, y: m.y }); if (trail.length > 600) trail.shift(); }
+    const frozen = hawk && hawk.phase === 'warn' || hawk && hawk.phase === 'sweep';
+    for (const k of kits) {
+      if (mode === 'title') { if (k.action) k.action.t += dt; continue; }
+      if (k.binkyDelay > 0) { k.binkyDelay -= dt; if (k.binkyDelay <= 0) { k.action = { type: 'binky', t: 0, dur: 0.55 }; sfx.play('squeak'); } }
+      if (k.action) { k.action.t += dt; if (k.action.t >= k.action.dur) k.action = null; }
+      if (isHome(m) && Math.hypot(k.x - BURROW.x, k.y - BURROW.y) < 30) { k.hidden = true; }
+      if (k.hidden && !isHome(m)) { k.hidden = false; k.x = m.x - m.facing * 20; k.y = m.y + 4; }
+      // Find the point on mother's trail this kit is aiming for.
+      let want = (k.idx + 1) * 22 + 18, tx = m.x, ty = m.y;
+      for (let i = trail.length - 1; i > 0 && want > 0; i--) {
+        const a = trail[i], b = trail[i - 1], seg = Math.hypot(a.x - b.x, a.y - b.y);
+        if (seg >= want) { const f = want / seg; tx = a.x + (b.x - a.x) * f; ty = a.y + (b.y - a.y) * f; want = 0; } else { want -= seg; tx = b.x; ty = b.y; }
+      }
+      if (isHome(m)) { tx = BURROW.x; ty = BURROW.y; }
+      const dx = tx - k.x, dy = ty - k.y, d = Math.hypot(dx, dy);
+      const go = !frozen && !k.hidden && d > 5;
+      if (go && !k.hopping) { k.hopping = true; k.phase = 0; }
+      if (k.hopping) {
+        k.phase += dt * k.hopRate * (d > 60 ? 1.6 : 1);
+        if (k.phase >= 1) { if (go) k.phase -= 1; else { k.phase = 0; k.hopping = false; } }
+      }
+      const air = k.hopping ? flight(k.phase) : 0;
+      if (go) { const sp = Math.min(d, (k.speed * (d > 60 ? 1.8 : 1)) * (0.15 + 1.4 * air) * dt); k.x += dx / d * sp; k.y += dy / d * sp; if (Math.abs(dx) > 2) k.facing = Math.sign(dx); }
+      const water = inWater(k.x, k.y) && !onLog(k.x, k.y);
+      k.height = k.action && k.action.type === 'binky' ? Math.sin(k.action.t / 0.55 * Math.PI) * 14 : air * (k.hopH + (water ? 14 : 0)) * k.scale * 2;
+      k.ear = lerp(k.ear, frozen ? -1.1 : clamp(-air * 0.5, -0.5, 0.4), Math.min(1, dt * 10));
+      k.blinkT -= dt; if (k.blinkT <= 0) { k.blink = 0.13; k.blinkT = rr(2, 6); } k.blink = Math.max(0, k.blink - dt);
+      k.look = { x: m.x, y: m.y - 20 };
+    }
+  }
+  function kitDrawables(list, t) {
+    for (const k of kits) if (!k.hidden && (mode !== 'title' || true)) list.push({ y: k.y, f: () => drawRabbit(k, t, false) });
+  }
+
+  // ---------- extra journal pages and sounds ----------
+  PAGES.push(
+    { id: 'thump', ev: 'thump', title: 'Thump!', hint: 'Wait for a shadow in the sky.', fact: 'Rabbits thump the ground hard with a hind foot to warn others of danger. The thud carries a long way.' },
+    { id: 'freeze', ev: 'freeze', title: 'Freeze', hint: 'Keep perfectly still when the hawk dives.', fact: 'A rabbit that spots a predator often freezes completely still, so its camouflage keeps it hidden.' },
+    { id: 'popcorn', ev: 'frenzy', title: 'Popcorning', hint: 'Find three carrots in quick succession.', fact: 'Young rabbits are especially bouncy. Their wild bursts of binkies are sometimes called popcorning.' },
+    { id: 'kits', ev: 'kit', title: 'Kits', hint: 'Finish a day with two stars or more.', fact: 'Baby rabbits are called kits. They are born furless with their eyes shut, and start exploring at around three weeks old.' },
+  );
+  sfx.add('fanfare', (s) => [392, 523, 659, 784].forEach((f, i) => s.tone(f, 0.5, { type: 'triangle', vol: 0.09, delay: i * 0.08 })));
+  sfx.add('frenzy', (s) => { [523, 659, 784, 1047, 1319].forEach((f, i) => s.tone(f, 0.3, { type: 'square', vol: 0.05, delay: i * 0.05 })); s.noise(0.5, { type: 'highpass', f: 2000, slide: 6000, vol: 0.06 }); });
+  sfx.add('screech', (s) => { s.tone(2400, 0.7, { type: 'sawtooth', vol: 0.04, slide: 1300, a: 0.05 }); s.noise(0.7, { f: 3000, q: 4, slide: 1800, vol: 0.07 }); });
+  sfx.add('thump', (s) => { s.tone(90, 0.18, { vol: 0.3, slide: 45 }); s.noise(0.08, { type: 'lowpass', f: 300, vol: 0.2 }); });
+  sfx.add('dive', (s) => s.noise(1.2, { type: 'bandpass', f: 400, slide: 2500, q: 0.8, vol: 0.12 }));
+  sfx.add('whoosh', (s) => s.noise(0.7, { type: 'highpass', f: 5000, slide: 1500, vol: 0.05 }));
+  sfx.add('twinkle', (s) => [1568, 2093, 2637].forEach((f, i) => s.tone(f, 0.4, { vol: 0.05, delay: i * 0.07 })));
+  sfx.add('heave', (s) => { s.tone(110 + rand() * 30, 0.12, { type: 'square', vol: 0.06, slide: 70 }); s.noise(0.1, { type: 'lowpass', f: 500, vol: 0.12 }); });
+  sfx.add('boom', (s) => { s.tone(70, 0.8, { vol: 0.4, slide: 35 }); s.noise(0.9, { type: 'lowpass', f: 900, slide: 200, vol: 0.3 }); [523, 659, 784, 1047, 1319, 1568].forEach((f, i) => s.tone(f, 0.5, { type: 'triangle', vol: 0.07, delay: 0.2 + i * 0.07 })); });
+  sfx.add('squeak', (s) => s.tone(1700 + rand() * 500, 0.08, { vol: 0.03, slide: 2400 }));
+  sfx.add('caught', (s) => s.noise(0.3, { f: 600, slide: 200, vol: 0.15 }));
+  Object.assign(EVENT_SOUND, { frenzy: 'frenzy', caught: 'caught', dodge: 'twinkle', kit: 'squeak' });
+
+  function epicEvent(e, base) {
+    if (base === 'binky' && e === 'binky:big') kitsBinky();
+  }
+  function setupEpicDay() {
+    frenzy = null; hawk = null; shoots.length = 0; starT = 3; turnipDone = false;
+    hawkT = day >= 2 ? rr(25, 40) : Infinity;
+    trauma = 0; slowT = 0; zoomP = 0;
+    if (isTurnipDay()) giantT = 12;
+    placeKits(false);
+    showDayCard();
+  }
+  function updateEpic(dt, t) {
+    updateFrenzy(dt); updateHawk(dt); updateStars(dt);
+  }
+
   function hopSound(r) {
     if (mode !== 'play') return;
     const near = clamp(1 - Math.hypot(r.x - cam.x, r.y - cam.y) / 500, 0, 1);
@@ -2053,11 +2499,14 @@
     const rdt = Math.min(0.05, (now - last) / 1000); last = now;
     const t = now / 1000;
     // Title: the rabbits breathe and dream but time stands still. Pause / day end: everything holds.
-    const live = mode === 'play', dt = live ? rdt : 0, adt = mode === 'title' || live ? rdt : 0;
+    const live = mode === 'play', ts = timeScale(), dt = live ? rdt * ts : 0, adt = mode === 'title' || live ? rdt * ts : 0;
+    if (mode !== 'paused') updateJuice(rdt, t);
     if (live) readInput();
     rabbits.forEach((r, i) => updateRabbit(r, adt, i === active));
     separateRabbits();
-    if (live) { interact(dt); updateGiant(dt, t); clock += dt; updateDay(dt); }
+    if (live) { interact(dt); updateGiant(dt, t); clock += dt; updateDay(dt); updateEpic(dt, t); }
+    updateKits(adt, t);
+    sfx.tempo = frenzy ? 2.2 : hawk ? 1.5 : 1;
     updateWind(dt); updateRain(dt); updateDandelions(dt);
     sfx.update(live, duskWash());
     for (let i = prints.length - 1; i >= 0; i--) { prints[i].t += dt; if (prints[i].t > 14) prints.splice(i, 1); }
@@ -2095,10 +2544,11 @@
     const ct = camTarget();
     cam.x = lerp(cam.x, ct.x, Math.min(1, dt * 5));
     cam.y = lerp(cam.y, ct.y, Math.min(1, dt * 5));
-    const ox = Math.round((vw / 2 - cam.x) * dpr) / dpr, oy = Math.round((vh / 2 - cam.y) * dpr) / dpr;
+    const ox = Math.round((vw / 2 - cam.x + shakeX) * dpr) / dpr, oy = Math.round((vh / 2 - cam.y + shakeY) * dpr) / dpr;
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = PAPER; ctx.fillRect(0, 0, vw, vh);
+    if (camZ !== 1) { ctx.translate(vw / 2, vh / 2); ctx.scale(camZ, camZ); ctx.translate(-vw / 2, -vh / 2); }
     ctx.translate(ox, oy);
     const tx0 = Math.max(0, Math.floor(-ox / TILE)), tx1 = Math.min(tilesX - 1, Math.floor((vw - ox) / TILE));
     const ty0 = Math.max(0, Math.floor(-oy / TILE)), ty1 = Math.min(tilesY - 1, Math.floor((vh - oy) / TILE));
@@ -2128,15 +2578,21 @@
     for (const d of dandelions) if (inView(d.x, d.y, 30)) drawables.push({ y: d.y, f: () => drawDandelion(d, t) });
     for (const c of carrots) drawables.push({ y: c.y, f: () => drawCarrot(c, t) });
     if (giant) drawables.push({ y: giant.y, f: () => drawGiant(t) });
+    kitDrawables(drawables, t);
     rabbits.forEach((r, i) => drawables.push({ y: r.y + (i === active ? 0.01 : 0), f: () => drawRabbit(r, t, i === active) }));
     drawables.sort((p, q) => p.y - q.y);
     for (const d of drawables) d.f();
+    for (const c of carrots) if (c.star) drawStarMark(c, t);
+    drawShoots();
     drawParts(false);
+    drawHawk(t);
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawDusk(ox, oy);
     drawRain(dt);
     drawGiantPointer(t);
+    drawFrenzyFrame(t);
+    if (mode === 'play') drawTurnipPrompt(t);
     if (stash > 0 && mode === 'play') drawPointer(t, BURROW.x, BURROW.y - 10, 'burrow');
     if (mode === 'play' || mode === 'paused') drawSun();
     requestAnimationFrame(frame);
@@ -2162,7 +2618,8 @@
     get mode() { return mode; }, get day() { return day; }, set day(v) { day = save.day = v; }, get dayBanked() { return dayBanked; },
     get bonus() { return bonus; }, get bonusCount() { return bonusCount; }, get tutStep() { return tutStep; }, get save() { return save; },
     get lastStars() { return lastStars; }, get muted() { return sfx.muted; }, get audioReady() { return sfx.ready; },
-    note, startGame, showTitle, setupDay, endDay, goHome, goalFor, carrotsFor, PAGES, isHome, setStash, sfx,
+    note, startFrenzy, startHawk, pumpTurnip, get frenzy() { return frenzy; }, get hawk() { return hawk; }, set hawkT(v) { hawkT = v; }, get kits() { return kits; }, syncKits, get camZ() { return camZ; }, get shoots() { return shoots; }, hawkSafe,
+    startGame, showTitle, setupDay, endDay, goHome, goalFor, carrotsFor, PAGES, isHome, setStash, sfx,
     calm() { for (const r of rabbits) { r.hopping = false; r.phase = 0; r.vx = r.vy = 0; r.still = 0; r.action = null; r.auto = null; r.didGroom = false; r.target = null; r.snuggle = false; r.pendingBinky = 0; r.wakeDelay = 0; } },
   };
 })();

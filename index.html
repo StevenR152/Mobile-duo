@@ -104,6 +104,18 @@
   .page.locked { opacity: 0.45; }
   #pause .card, #dayend .card, #journal .card { background: #f4f1e8; }
   #pause, #dayend, #journal { background: rgba(17,17,17,0.18); }
+  #daycard { position: fixed; left: 0; right: 0; top: 30%; display: flex; flex-direction: column; align-items: center; pointer-events: none; opacity: 0; }
+  #daycard.on { animation: dcFade 2.8s ease forwards; }
+  #daycard .dc-band { background: #111; color: #f4f1e8; padding: 8px 46px 12px; transform: rotate(-3deg);
+    border-radius: 60% 40% 55% 45% / 50% 60% 40% 50%; clip-path: inset(0 100% 0 0); }
+  #daycard.on .dc-band { animation: dcBrush 0.55s cubic-bezier(.2,.8,.2,1) 0.1s forwards; }
+  #daycard .dc-day { font: italic bold 56px/1 Georgia, serif; letter-spacing: 1px; }
+  #daycard .dc-sub { font: italic 20px Georgia, serif; margin-top: 12px; background: #f4f1e8; padding: 2px 12px; border-radius: 10px; opacity: 0; }
+  #daycard.on .dc-sub { animation: dcSub 0.5s ease 0.55s forwards; }
+  @keyframes dcBrush { to { clip-path: inset(0 0 0 0); } }
+  @keyframes dcSub { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  @keyframes dcFade { 0% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; } }
+  .kitrow { font-weight: bold; }
 </style>
 </head>
 <body class="title">
@@ -130,6 +142,7 @@
 <div id="hint" class="hud"></div>
 <div id="tut" class="hud"><div class="step" id="tutStep"></div><div id="tutText"></div><button class="link" id="tutSkip">skip tutorial</button></div>
 <div id="toast"></div>
+<div id="daycard"><div class="dc-band"><div class="dc-day">Day 1</div></div><div class="dc-sub"></div></div>
 
 <div id="title" class="overlay on">
   <div class="card">
