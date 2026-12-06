@@ -177,6 +177,29 @@
   const log = [];
   const note = (e) => { log.push(e); if (log.length > 200) log.shift(); };
 
+  // A hop: crouch → push off → stretched flight → land on front paws (LAND) → gather hind feet under.
+  const LAND = 0.78;
+  const flight = (ph) => ph < LAND ? Math.sin(ph / LAND * Math.PI) : 0;
+  // Keyframes in body space (facing right, ground at y=0). hip/heel/toe = hind leg, paw = front foot.
+  const HOP_KEYS = [
+    { p: 0,    tilt: 0.04,  rx: 14,   ry: 10.5, hr: 10.5, hip: [-8, -7],   heel: [-13, -1.8], toe: [3, -1.8],   paw: [9, -1.8], head: [12, -23] },
+    { p: 0.16, tilt: -0.32, rx: 16,   ry: 9.5,  hr: 9.6,  hip: [-9, -8],   heel: [-16, -4],   toe: [-25, -1],   paw: [17, -12],  head: [13, -24] },
+    { p: 0.42, tilt: -0.05, rx: 17.5, ry: 8.6,  hr: 9,    hip: [-10, -10], heel: [-19, -9],   toe: [-29, -7],   paw: [22, -8],   head: [14, -21] },
+    { p: 0.7,  tilt: 0.3,   rx: 16,   ry: 9.5,  hr: 9.4,  hip: [-10, -10], heel: [-17, -15],  toe: [-24, -17],  paw: [15, -1],    head: [13, -19] },
+    { p: 0.86, tilt: 0.12,  rx: 14.5, ry: 10.2, hr: 10,   hip: [-8, -8],   heel: [-6, -3],    toe: [4, -3],     paw: [11, -1],   head: [12, -21] },
+    { p: 1,    tilt: 0.04,  rx: 14,   ry: 10.5, hr: 10.5, hip: [-8, -7],   heel: [-13, -1.8], toe: [3, -1.8],   paw: [9, -1.8], head: [12, -23] },
+  ];
+  function hopPose(ph) {
+    ph = ((ph % 1) + 1) % 1;
+    let i = 0;
+    while (i < HOP_KEYS.length - 2 && ph > HOP_KEYS[i + 1].p) i++;
+    const a = HOP_KEYS[i], b = HOP_KEYS[i + 1];
+    let u = (ph - a.p) / (b.p - a.p); u = u * u * (3 - 2 * u);
+    const L = (x, y) => x + (y - x) * u, P = (x, y) => [L(x[0], y[0]), L(x[1], y[1])];
+    return { tilt: L(a.tilt, b.tilt), rx: L(a.rx, b.rx), ry: L(a.ry, b.ry), hr: L(a.hr, b.hr),
+      hip: P(a.hip, b.hip), heel: P(a.heel, b.heel), toe: P(a.toe, b.toe), paw: P(a.paw, b.paw), head: P(a.head, b.head) };
+  }
+
   function makeRabbit(o) {
     return {
       name: o.name, scale: o.scale * RS, floppy: o.floppy,
@@ -269,13 +292,15 @@
     if (wantsMove && !r.hopping && !isBusy(r)) { r.hopping = true; r.phase = 0; }
     const prevH = r.height;
     if (r.hopping) {
+      const before = r.phase;
       r.phase += dt * r.hopRate;
+      if (before < LAND && r.phase >= LAND) { r.squash = 1; landDust(r); }
       if (r.phase >= 1) {
-        r.squash = 1; r.hops++; landDust(r);
+        r.hops++;
         if (wantsMove) r.phase -= 1; else { r.phase = 0; r.hopping = false; }
       }
     }
-    const air = r.hopping ? Math.sin(r.phase * Math.PI) : 0;
+    const air = r.hopping ? flight(r.phase) : 0;
     const B = r.action;
     if (B && (B.type === 'binky' || B.type === 'perk')) {
       const k = Math.min(1, B.t / B.dur);
@@ -285,7 +310,8 @@
     r.hopVel = (r.height - prevH) / Math.max(dt, 1e-3);
 
     // Ground speed peaks mid-air: that's what makes it read as hopping, not sliding.
-    const speed = r.hopping ? r.speed * (0.25 + 0.95 * air) : 0;
+    // Covers ground only while airborne; the gather after landing is nearly still.
+    const speed = r.hopping ? r.speed * (0.1 + 1.45 * air) : 0;
     let mx = dx, my = dy;
     if (!wantsMove && r.hopping) { const s = Math.hypot(r.vx, r.vy); if (s > 1) { mx = r.vx / s; my = r.vy / s; } }
     r.vx = lerp(r.vx, mx * speed, Math.min(1, dt * 12));
@@ -452,7 +478,7 @@
     const lying = type === 'sleep' || (type === 'wake' && k < 0.3);
     ctx.save();
     ctx.translate(r.x, r.y);
-    let air = r.hopping ? Math.sin(r.phase * Math.PI) : 0;
+    let air = r.hopping ? flight(r.phase) : 0;
     if (type === 'binky') air = Math.sin(k * Math.PI);
     ctx.fillStyle = 'rgba(17,17,17,0.18)';
     ctx.beginPath();
@@ -462,58 +488,55 @@
 
     if (lying) { drawLying(r, t); ctx.restore(); drawMarker(r, t, isActive, 26); return; }
 
-    // Pose parameters.
-    let tilt = 0, stX = 1, stY = 1, headDx = 0, headDy = 0, paws = air > 0.05 ? 'air' : 'stand', eyes = 'open', twist = 1, cheeks = 0;
-    if (r.hopping) tilt = (r.phase < 0.5 ? -0.22 : 0.18) * air;
-    const sq = r.squash * 0.18, st = air * 0.12;
-    stX = 1 + sq + st; stY = 1 - sq - st * 0.6;
+    // Pose: hop keyframes, then action overrides.
+    const P = type === 'binky' ? hopPose(0.1 + k * 0.62) : r.hopping ? hopPose(r.phase) : hopPose(0);
+    let tilt = P.tilt, headDx = 0, headDy = 0, eyes = 'open', twist = 1, cheeks = 0, stX = 1, stY = 1;
+    let { paw, heel, toe } = P;
+    const sq = r.squash * 0.09; stX += sq; stY -= sq;
     switch (type) {
-      case 'binky': twist = Math.cos(k * Math.PI * 2); tilt = -0.25 * Math.sin(k * Math.PI * 2); eyes = 'happy'; break;
-      case 'perk': eyes = 'wide'; break;
+      case 'binky': twist = Math.cos(k * Math.PI * 2); eyes = 'happy'; break;
+      case 'perk': eyes = 'wide'; headDy = -1.5; break;
       case 'wake':
-        if (k < 0.65) { stX = 1.28; stY = 0.74; tilt = 0.05; paws = 'reach'; eyes = 'closed'; headDy = 4; }
+        if (k < 0.65) { stX = 1.12; stY = 0.84; tilt = 0.02; paw = [25, -1.5]; heel = [-20, -1.8]; toe = [-30, -1.5]; eyes = 'closed'; headDx = 4; headDy = 6; }
         else { headDx = Math.sin(A.t * 45); eyes = 'closed'; }
         break;
       case 'munch': headDy = 3 + Math.sin(A.t * 32); cheeks = 1; eyes = 'happy'; break;
-      case 'groom': tilt = -0.32; headDy = -3; paws = 'groom'; eyes = 'closed'; break;
+      case 'groom': tilt = -0.4; headDy = -2; eyes = 'closed'; break;
       case 'groomOther': tilt = 0.14; headDx = 3; headDy = 3 + Math.sin(A.t * 9) * 1.6; eyes = 'closed'; break;
       case 'groomed': tilt = 0.05; headDy = 2 + Math.sin(t * 2) * 0.5; eyes = 'happy'; break;
       case 'boop': { const kk = Math.sin(k * Math.PI); headDx = 4 * kk; tilt = 0.12 * kk; eyes = kk > 0.5 ? 'happy' : 'open'; break; }
       case 'duck': stX = 1.12; stY = 0.8; headDy = 3; eyes = 'closed'; break;
-      case 'tug': tilt = -0.3 + Math.sin(A.t * 28) * 0.04; headDx = -2; paws = 'tug'; eyes = 'closed'; break;
+      case 'tug': tilt = -0.32 + Math.sin(A.t * 28) * 0.04; headDx = -2; paw = [21, -13]; heel = [-15, -2]; toe = [-4, -1.8]; eyes = 'closed'; break;
     }
     if (r.blink > 0 && eyes === 'open') eyes = 'closed';
 
     ctx.translate(0, -r.height);
     ctx.scale(r.facing * r.scale * twist, r.scale);
     ctx.scale(stX, stY);
-    ctx.rotate(tilt);
-    ctx.fillStyle = INK;
+    ctx.translate(0, -12); ctx.rotate(tilt); ctx.translate(0, 12); // pivot round the belly
+    ctx.fillStyle = INK; ctx.strokeStyle = INK; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     const nib = r.nibble > 0 ? Math.sin(r.nibble * 24) * 1.2 + 3 : 0;
-    const breathe = air > 0.05 ? 0 : Math.sin(t * 3 + r.x) * 0.5;
+    const still = !r.hopping && type !== 'binky';
+    const breathe = still ? Math.sin(t * 3 + r.x) * 0.5 : 0;
+    const hx = P.head[0] + headDx, hy = P.head[1] + headDy + nib;
+    if (type === 'groom') paw = [hx + 6, hy + 5 + Math.sin(t * 13) * 2.5];
 
-    // Hind leg: tucked when grounded, kicked back in the air, braced when tugging.
-    ctx.beginPath();
-    if (paws === 'air') ctx.ellipse(-13 - 6 * air, -8, 10 + 2 * air, 3.4, 0.25 * air, 0, Math.PI * 2);
-    else if (paws === 'tug') ctx.ellipse(-12, -3, 10, 3, -0.2, 0, Math.PI * 2);
-    else ctx.ellipse(-6, -2.5, 9, 3, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // Hind leg: thigh → heel → long foot, drawn as tapered ink strokes.
+    ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(P.hip[0], P.hip[1]); ctx.lineTo(heel[0], heel[1]); ctx.stroke();
+    ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(heel[0], heel[1]); ctx.lineTo(toe[0], toe[1]); ctx.stroke();
     // Haunch + body.
-    ctx.beginPath(); ctx.arc(-9, -11 + breathe, 10, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.ellipse(-1, -14 + breathe, 15, 10 + breathe * 0.5, -0.12, 0, Math.PI * 2); ctx.fill();
-    // Front paws.
-    const hx = 12 + headDx, hy = -23 + headDy + nib;
-    ctx.beginPath();
-    if (paws === 'air') ctx.ellipse(11 + 4 * air, -9, 6, 2.6, -0.3 * air, 0, Math.PI * 2);
-    else if (paws === 'reach') ctx.ellipse(19, -4, 9, 2.6, 0, 0, Math.PI * 2);
-    else if (paws === 'tug') ctx.ellipse(17, -13, 8, 2.6, -0.25, 0, Math.PI * 2);
-    else if (paws === 'groom') ctx.ellipse(hx + 6, hy + 4 + Math.sin(t * 13) * 2.5, 2.6, 4, 0.3, 0, Math.PI * 2);
-    else ctx.ellipse(9, -3 + nib * 0.3, 3, 4, 0, 0, Math.PI * 2);
-    ctx.fill();
-    // Tail.
-    const tailBob = r.hopping ? Math.sin(r.phase * Math.PI * 2) * 2 : 0;
-    ctx.beginPath(); ctx.arc(-19, -16 + tailBob, 4.5, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(-21, -18 + tailBob, 3, 0, Math.PI * 2); ctx.fill();
+    const hau = [P.hip[0] - 1, P.hip[1] - 4 + breathe];
+    ctx.beginPath(); ctx.arc(hau[0], hau[1], P.hr, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(-1, -14 + breathe, P.rx, P.ry + breathe * 0.5, -0.12, 0, Math.PI * 2); ctx.fill();
+    // Front leg: shoulder → paw.
+    const pw = [paw[0], paw[1] + (still ? nib * 0.3 : 0)];
+    ctx.lineWidth = 3.4; ctx.beginPath(); ctx.moveTo(7, -11); ctx.lineTo(pw[0], pw[1]); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(pw[0] + 1.6, pw[1] - 0.3, 3, 1.9, 0, 0, Math.PI * 2); ctx.fill(); // paw pad
+    // Tail: a fluffy pom-pom on the back of the haunch.
+    const tailBob = r.hopping ? Math.sin(r.phase * Math.PI * 2) * 1.5 : 0;
+    const tx = hau[0] - P.hr * 0.95, ty = hau[1] - P.hr * 0.45 + tailBob;
+    ctx.beginPath(); ctx.arc(tx, ty, 4.5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(tx - 2, ty - 2, 3, 0, Math.PI * 2); ctx.fill();
     // Head, snout (twitches faster when sniffing), cheeks.
     const noseRate = 5 + r.sniff * 20, noseAmp = 0.35 + r.sniff * 0.6;
     const noseY = Math.sin(t * noseRate) * noseAmp;
