@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#f4f1e8">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Two Rabbits Ink</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: #f4f1e8; color: #111;
+    overscroll-behavior: none; touch-action: none;
+    -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+    font-family: Georgia, "Times New Roman", serif;
+  }
+  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #score {
+    position: fixed; left: calc(14px + env(safe-area-inset-left)); top: calc(10px + env(safe-area-inset-top));
+    font-size: 30px; font-style: italic; pointer-events: none; display: flex; align-items: center; gap: 8px;
+    background: #f4f1e8; padding: 2px 14px 2px 8px; border-radius: 18px 14px 20px 12px;
+  }
+  #score svg { width: 26px; height: 26px; }
+  #swap {
+    position: fixed; right: calc(18px + env(safe-area-inset-right)); bottom: calc(18px + env(safe-area-inset-bottom));
+    width: 68px; height: 68px; padding: 0; background: #f4f1e8; color: #111;
+    border: 2.5px solid #111; border-radius: 52% 48% 50% 46% / 48% 52% 46% 54%;
+    box-shadow: 3px 3px 0 #111; touch-action: manipulation; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #swap:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #111; }
+  #swap svg { width: 40px; height: 40px; }
+  #hint {
+    position: fixed; left: 0; right: 0; bottom: calc(26px + env(safe-area-inset-bottom));
+    text-align: center; font-style: italic; font-size: 16px; pointer-events: none;
+    transition: opacity 1s; margin: 0 96px;
+    background: #f4f1e8; border-radius: 12px; padding: 4px 8px;
+  }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="score">
+  <svg viewBox="0 0 26 26" fill="none" stroke="#111" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M8 18 L19 7 M17 9 L12 21 C10 24 5 23 4 20 C3 17 6 15 8 13 Z" fill="#f4f1e8"/>
+    <path d="M10 15 l2 2 M13 12 l2 2" stroke-width="1.4"/>
+    <path d="M19 7 C20 3 23 3 24 2 M19 7 C22 6 24 8 25 8 M19 7 C19 4 17 2 16 1"/>
+  </svg>
+  <span id="scoreVal">0</span>
+</div>
+<button id="swap" aria-label="Swap rabbit">
+  <svg viewBox="0 0 40 40" fill="none" stroke="#111" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M8 15 C12 8 26 7 31 14"/><path d="M31 8 L31 14 L25 14"/>
+    <path d="M32 25 C28 32 14 33 9 26"/><path d="M9 32 L9 26 L15 26"/>
+  </svg>
+</button>
+<div id="hint">swipe or tap to hop</div>
+<script src="game.js"></script>
+</body>
+</html>

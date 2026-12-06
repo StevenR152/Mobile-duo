@@ -1,0 +1,1067 @@
+// Two Rabbits Ink — black ink on paper, two silhouette rabbits, carrots in the grass.
+(() => {
+  'use strict';
+
+  const PAPER = '#f4f1e8';
+  const INK = '#111';
+  const WORLD_W = 1800, WORLD_H = 1800;
+  const TILE = 256;
+  const CARROT_COUNT = 6;
+  const REVEAL_DIST = 120;
+  const COLLECT_DIST = 32;
+
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const scoreEl = document.getElementById('scoreVal');
+  const swapBtn = document.getElementById('swap');
+  const hintEl = document.getElementById('hint');
+
+  // ---------- seeded randomness ----------
+  function mulberry32(a) {
+    return () => {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  const rand = mulberry32(20261206);
+  const rr = (a, b) => a + rand() * (b - a);
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+
+  // ---------- viewport ----------
+  let vw = 0, vh = 0, dpr = 1;
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    vw = window.innerWidth; vh = window.innerHeight;
+    canvas.width = Math.round(vw * dpr);
+    canvas.height = Math.round(vh * dpr);
+    canvas.style.width = vw + 'px';
+    canvas.style.height = vh + 'px';
+    tileCache.clear();
+  }
+
+  // ---------- world generation ----------
+  // Tall-grass patches: blobs where grass is denser/taller and carrots like to hide.
+  const patches = [];
+  for (let i = 0; i < 14; i++) {
+    patches.push({ x: rr(150, WORLD_W - 150), y: rr(150, WORLD_H - 150), r: rr(90, 170) });
+  }
+  const inPatch = (x, y) => patches.some(p => (x - p.x) ** 2 + (y - p.y) ** 2 < p.r * p.r);
+
+  // Static ink items, each with a bounding radius, drawn into cached tiles.
+  const items = [];
+  function makeTuft(x, y, tall) {
+    const n = tall ? Math.floor(rr(5, 9)) : Math.floor(rr(3, 6));
+    const h = tall ? rr(20, 34) : rr(7, 14);
+    const blades = [];
+    for (let i = 0; i < n; i++) {
+      const bx = x + rr(-6, 6);
+      const lean = rr(-0.6, 0.6) + (bx - x) * 0.06;
+      const bh = h * rr(0.6, 1.1);
+      blades.push({ bx, tipx: bx + lean * bh, tipy: y - bh, cx: bx + lean * bh * 0.2, cy: y - bh * 0.6, w: rr(0.8, tall ? 1.8 : 1.3) });
+    }
+    items.push({ kind: 'tuft', x, y, r: h + 12, blades, tall });
+  }
+  // Scattered short tufts across the field.
+  for (let i = 0; i < 900; i++) {
+    const x = rr(20, WORLD_W - 20), y = rr(20, WORLD_H - 20);
+    makeTuft(x, y, false);
+  }
+  // Dense tall grass in patches, plus pen hatching on the ground under them.
+  for (const p of patches) {
+    const count = Math.floor(p.r * p.r / 420);
+    for (let i = 0; i < count; i++) {
+      const a = rand() * Math.PI * 2, d = Math.sqrt(rand()) * p.r;
+      makeTuft(p.x + Math.cos(a) * d, p.y + Math.sin(a) * d * 0.8, true);
+    }
+    const strokes = [];
+    for (let i = 0; i < count * 1.6; i++) {
+      const a = rand() * Math.PI * 2, d = Math.sqrt(rand()) * p.r * 0.95;
+      const sx = p.x + Math.cos(a) * d, sy = p.y + Math.sin(a) * d * 0.8;
+      strokes.push([sx, sy, sx + rr(5, 11), sy - rr(2, 5)]);
+    }
+    items.push({ kind: 'hatch', x: p.x, y: p.y, r: p.r + 10, strokes });
+  }
+  // Pebbles and dots.
+  for (let i = 0; i < 160; i++) {
+    items.push({ kind: 'pebble', x: rr(10, WORLD_W - 10), y: rr(10, WORLD_H - 10), r: 6, s: rr(1.5, 3.5), rot: rr(0, 3) });
+  }
+  // A few little ink flowers.
+  for (let i = 0; i < 70; i++) {
+    items.push({ kind: 'flower', x: rr(20, WORLD_W - 20), y: rr(20, WORLD_H - 20), r: 20, h: rr(10, 18), s: rr(2.5, 4) });
+  }
+  // Hand-drawn fence line at the world edge, broken into segments so they bucket into tiles.
+  function wobblyLine(x1, y1, x2, y2) {
+    const pts = []; const len = Math.hypot(x2 - x1, y2 - y1); const n = Math.ceil(len / 24);
+    for (let i = 0; i <= n; i++) { const t = i / n; pts.push([lerp(x1, x2, t) + rr(-1.5, 1.5), lerp(y1, y2, t) + rr(-1.5, 1.5)]); }
+    return pts;
+  }
+  const M = 6;
+  const edges = [[M, M, WORLD_W - M, M], [WORLD_W - M, M, WORLD_W - M, WORLD_H - M], [WORLD_W - M, WORLD_H - M, M, WORLD_H - M], [M, WORLD_H - M, M, M]];
+  for (const e of edges) {
+    const pts = wobblyLine(...e);
+    for (let i = 0; i < pts.length - 1; i += 4) {
+      const seg = pts.slice(i, i + 5);
+      const cx = seg[0][0], cy = seg[0][1];
+      items.push({ kind: 'line', x: cx, y: cy, r: 110, pts: seg });
+    }
+  }
+
+  // Bucket items into tiles.
+  const tilesX = Math.ceil(WORLD_W / TILE), tilesY = Math.ceil(WORLD_H / TILE);
+  const buckets = Array.from({ length: tilesX * tilesY }, () => []);
+  items.sort((a, b) => a.y - b.y);
+  for (const it of items) {
+    const tx0 = clamp(Math.floor((it.x - it.r) / TILE), 0, tilesX - 1), tx1 = clamp(Math.floor((it.x + it.r) / TILE), 0, tilesX - 1);
+    const ty0 = clamp(Math.floor((it.y - it.r) / TILE), 0, tilesY - 1), ty1 = clamp(Math.floor((it.y + it.r) / TILE), 0, tilesY - 1);
+    for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) buckets[ty * tilesX + tx].push(it);
+  }
+
+  function drawItem(g, it) {
+    g.strokeStyle = INK; g.fillStyle = INK; g.lineCap = 'round'; g.lineJoin = 'round';
+    switch (it.kind) {
+      case 'tuft':
+        for (const b of it.blades) {
+          g.lineWidth = b.w;
+          g.beginPath(); g.moveTo(b.bx, it.y); g.quadraticCurveTo(b.cx, b.cy, b.tipx, b.tipy); g.stroke();
+        }
+        break;
+      case 'hatch':
+        g.globalAlpha = 0.35; g.lineWidth = 0.8;
+        g.beginPath();
+        for (const s of it.strokes) { g.moveTo(s[0], s[1]); g.lineTo(s[2], s[3]); }
+        g.stroke(); g.globalAlpha = 1;
+        break;
+      case 'pebble':
+        g.lineWidth = 1; g.beginPath(); g.ellipse(it.x, it.y, it.s * 1.4, it.s, it.rot, 0, Math.PI * 2); g.stroke();
+        break;
+      case 'flower':
+        g.lineWidth = 1;
+        g.beginPath(); g.moveTo(it.x, it.y); g.quadraticCurveTo(it.x + 3, it.y - it.h * 0.5, it.x, it.y - it.h); g.stroke();
+        for (let k = 0; k < 5; k++) {
+          const a = k / 5 * Math.PI * 2;
+          g.beginPath(); g.ellipse(it.x + Math.cos(a) * it.s, it.y - it.h + Math.sin(a) * it.s * 0.8, it.s * 0.7, it.s * 0.45, a, 0, Math.PI * 2); g.stroke();
+        }
+        g.beginPath(); g.arc(it.x, it.y - it.h, 1.3, 0, Math.PI * 2); g.fill();
+        break;
+      case 'line':
+        g.lineWidth = 2.2;
+        g.beginPath(); g.moveTo(it.pts[0][0], it.pts[0][1]);
+        for (let i = 1; i < it.pts.length; i++) g.lineTo(it.pts[i][0], it.pts[i][1]);
+        g.stroke();
+        break;
+    }
+  }
+
+  const tileCache = new Map();
+  function getTile(tx, ty) {
+    const key = tx + ',' + ty;
+    let t = tileCache.get(key);
+    if (t) return t;
+    t = document.createElement('canvas');
+    t.width = t.height = Math.ceil(TILE * dpr);
+    const g = t.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, -tx * TILE * dpr, -ty * TILE * dpr);
+    g.fillStyle = PAPER; g.fillRect(tx * TILE, ty * TILE, TILE, TILE);
+    for (const it of buckets[ty * tilesX + tx]) drawItem(g, it);
+    tileCache.set(key, t);
+    return t;
+  }
+
+  // ---------- rabbits ----------
+  const RS = 1.25;          // overall rabbit size
+  const SNIFF_DIST = 220;
+  const BESIDE = 46;        // how far apart two rabbits sit side by side
+  const log = [];
+  const note = (e) => { log.push(e); if (log.length > 200) log.shift(); };
+
+  function makeRabbit(o) {
+    return {
+      name: o.name, scale: o.scale * RS, floppy: o.floppy,
+      hopRate: o.hopRate, speed: o.speed, hopH: o.hopH,
+      x: o.x, y: o.y, vx: 0, vy: 0, facing: o.facing,
+      phase: 0, hopping: false, height: 0, hopVel: 0, hops: 0,
+      ear: 0, earV: 0, squash: 0,
+      target: null, dir: { x: 0, y: 0 }, auto: null,
+      action: null, still: 0, didGroom: false, pendingBinky: 0, wakeDelay: 0, snuggle: false,
+      blinkT: rr(1, 4), blink: 0, look: null,
+      twitch: 0, twitchT: rr(1, 3), nibble: 0, nibbleT: rr(2, 5),
+      sniff: 0, zT: 0, sweatT: 0,
+    };
+  }
+  const rabbits = [
+    makeRabbit({ name: 'big', x: WORLD_W / 2 - 34, y: WORLD_H / 2, scale: 1, floppy: false, hopRate: 2.2, speed: 255, hopH: 18, facing: 1 }),
+    makeRabbit({ name: 'small', x: WORLD_W / 2 + 34, y: WORLD_H / 2 + 6, scale: 0.85, floppy: true, hopRate: 3.2, speed: 215, hopH: 12, facing: -1 }),
+  ];
+  let active = 0;
+  const other = (r) => rabbits[rabbits[0] === r ? 1 : 0];
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const isAsleep = (r) => !!(r.action && r.action.type === 'sleep');
+  const isBusy = (r) => !!(r.action && r.action.lock);
+
+  function startAction(r, type, dur, opt = {}) {
+    r.action = { type, t: 0, dur, lock: !!opt.lock, onEnd: opt.onEnd || null };
+    if (opt.lock) { r.hopping = false; r.phase = 0; }
+  }
+  function sleep(r) { startAction(r, 'sleep', Infinity); r.zT = 0.4; note('sleep:' + r.name); }
+  function perk(r, then) { startAction(r, 'perk', 0.4, { lock: true, onEnd: then }); }
+  // Stop whatever a rabbit is quietly doing (input or a swap interrupts it).
+  function interrupt(r) {
+    const A = r.action;
+    if (!A || A.lock) return;
+    const o = other(r);
+    if (A.type === 'sleep') {
+      r.action = null; perk(r); r.snuggle = false;
+      if (o.snuggle && isAsleep(o)) { o.wakeDelay = 0.6; }
+    } else {
+      r.action = null;
+      if (A.type === 'groomed' && o.action && o.action.type === 'groomOther') o.action = null;
+      if (A.type === 'groomOther' && o.action && o.action.type === 'groomed') o.action = null;
+    }
+    r.still = 0; r.didGroom = false;
+  }
+  function binky(r) { startAction(r, 'binky', 0.55, { lock: true, onEnd: () => landDust(r) }); }
+  // Send a rabbit to sit beside another; follows it if it moves.
+  function goBeside(r, to, then) { r.auto = { to, then, t: 0 }; }
+
+  function updateRabbit(r, dt, isActive) {
+    const A = r.action;
+    if (A) {
+      A.t += dt;
+      if (A.t >= A.dur) { r.action = null; if (A.onEnd) A.onEnd(); }
+    }
+    if (r.pendingBinky > 0) {
+      r.pendingBinky -= dt;
+      if (r.pendingBinky <= 0 && !isBusy(r) && !isAsleep(r)) { r.action = null; binky(r); }
+    }
+    if (r.wakeDelay > 0) { r.wakeDelay -= dt; if (r.wakeDelay <= 0 && isAsleep(r)) interrupt(r); }
+
+    // Desired direction: input for the active rabbit, an errand for the other.
+    let dx = 0, dy = 0;
+    if (isActive) {
+      const hasInput = r.dir.x || r.dir.y || r.target;
+      if (hasInput && r.action && !r.action.lock) interrupt(r);
+      if (!isBusy(r) && !isAsleep(r)) {
+        if (r.dir.x || r.dir.y) { dx = r.dir.x; dy = r.dir.y; }
+        else if (r.target) {
+          const tx = r.target.x - r.x, ty = r.target.y - r.y, d = Math.hypot(tx, ty);
+          if (d < 8) r.target = null; else { dx = tx / d; dy = ty / d; }
+        }
+      }
+    } else if (r.auto) {
+      const a = r.auto, to = a.to;
+      a.t += dt;
+      if (isAsleep(r)) interrupt(r);
+      if (!isBusy(r)) {
+        const side = Math.sign(r.x - to.x) || 1;
+        const tx = clamp(to.x + side * BESIDE, 24, WORLD_W - 24) - r.x, ty = to.y - r.y, d = Math.hypot(tx, ty);
+        if (d < 7 || a.t > 8) {
+          r.auto = null;
+          if (d < 7) { r.facing = -side; if (a.then) a.then(); }
+        } else { dx = tx / d; dy = ty / d; }
+      }
+    }
+    const wantsMove = dx !== 0 || dy !== 0;
+
+    // Hop cycle: start a hop when asked; finish the current hop before stopping.
+    if (wantsMove && !r.hopping && !isBusy(r)) { r.hopping = true; r.phase = 0; }
+    const prevH = r.height;
+    if (r.hopping) {
+      r.phase += dt * r.hopRate;
+      if (r.phase >= 1) {
+        r.squash = 1; r.hops++; landDust(r);
+        if (wantsMove) r.phase -= 1; else { r.phase = 0; r.hopping = false; }
+      }
+    }
+    const air = r.hopping ? Math.sin(r.phase * Math.PI) : 0;
+    const B = r.action;
+    if (B && (B.type === 'binky' || B.type === 'perk')) {
+      const k = Math.min(1, B.t / B.dur);
+      r.height = Math.sin(k * Math.PI) * (B.type === 'binky' ? r.hopH * 1.9 : 5) * r.scale;
+    } else if (B && B.lock) r.height = lerp(r.height, 0, Math.min(1, dt * 20));
+    else r.height = air * r.hopH * r.scale;
+    r.hopVel = (r.height - prevH) / Math.max(dt, 1e-3);
+
+    // Ground speed peaks mid-air: that's what makes it read as hopping, not sliding.
+    const speed = r.hopping ? r.speed * (0.25 + 0.95 * air) : 0;
+    let mx = dx, my = dy;
+    if (!wantsMove && r.hopping) { const s = Math.hypot(r.vx, r.vy); if (s > 1) { mx = r.vx / s; my = r.vy / s; } }
+    r.vx = lerp(r.vx, mx * speed, Math.min(1, dt * 12));
+    r.vy = lerp(r.vy, my * speed * 0.8, Math.min(1, dt * 12));
+    if (!r.hopping) { r.vx *= Math.max(0, 1 - dt * 14); r.vy *= Math.max(0, 1 - dt * 14); }
+    if (r.target && isActive) {
+      const d = Math.hypot(r.target.x - r.x, r.target.y - r.y), step = Math.hypot(r.vx, r.vy) * dt;
+      if (step > d) { r.x = r.target.x; r.y = r.target.y; r.target = null; }
+    }
+    r.x = clamp(r.x + r.vx * dt, 24, WORLD_W - 24);
+    r.y = clamp(r.y + r.vy * dt, 40, WORLD_H - 20);
+    if (Math.abs(r.vx) > 15) r.facing = r.vx > 0 ? 1 : -1;
+
+    // Ears: stream back on the rise, flop forward on the fall; actions override.
+    let earTarget = clamp(-r.hopVel * 0.004, -0.55, 0.5) - Math.min(Math.abs(r.vx) + Math.abs(r.vy), 300) * 0.0008;
+    if (B) {
+      const k = Math.min(1, B.t / B.dur);
+      if (B.type === 'duck') earTarget = -1.25;
+      else if (B.type === 'groomed') earTarget = -0.6;
+      else if (B.type === 'perk') earTarget = 0.28;
+      else if (B.type === 'binky') earTarget = Math.sin(k * Math.PI * 4) * 0.7;
+      else if (B.type === 'tug') earTarget = -0.45 + Math.sin(B.t * 25) * 0.08;
+      else if (B.type === 'wake' && k > 0.65) earTarget = Math.sin(B.t * 45) * 0.55;
+    }
+    r.earV += ((earTarget - r.ear) * 140 - r.earV * 11) * dt;
+    r.ear += r.earV * dt;
+    r.squash = Math.max(0, r.squash - dt * 6);
+
+    // Blinks.
+    r.blinkT -= dt;
+    if (r.blinkT <= 0) { r.blink = 0.13; r.blinkT = rr(2, 6); }
+    r.blink = Math.max(0, r.blink - dt);
+
+    // Idle ladder: twitch/nibble → groom → flop asleep.
+    if (r.hopping || r.auto) { r.still = 0; r.didGroom = false; }
+    else r.still += dt;
+    if (!r.action && !r.hopping && !r.auto) {
+      // The one you control naps after 10s; the waiting one stays up watching
+      // unless you've been far away for a while.
+      const groomAt = isActive ? 4 : 5;
+      const sleepy = isActive ? r.still > 10 : r.still > 20 && dist(r, other(r)) > 300;
+      if (sleepy) sleep(r);
+      else if (r.still > groomAt && !r.didGroom) { r.didGroom = true; startAction(r, 'groom', 2.2); note('selfgroom:' + r.name); }
+      r.twitchT -= dt;
+      if (r.twitchT <= 0) { r.earV += rr(-9, 9); r.twitch = 1; r.twitchT = rr(1.2, 3.5); }
+      r.nibbleT -= dt;
+      if (r.nibbleT <= 0) { r.nibble = 1.2; r.nibbleT = rr(3, 6); }
+    }
+    r.twitch = Math.max(0, r.twitch - dt * 4);
+    r.nibble = Math.max(0, r.nibble - dt);
+
+    // Sleepy z's.
+    if (isAsleep(r)) {
+      r.zT -= dt;
+      if (r.zT <= 0) { r.zT = rr(1.1, 1.6); addPart({ type: 'z', x: r.x + 14 * r.facing * r.scale, y: r.y - 16 * r.scale, dur: 2.2, s: rr(11, 15) }); }
+    }
+  }
+
+  function landDust(r) {
+    for (let i = 0; i < 4; i++) {
+      const a = (i < 2 ? Math.PI : 0) + rr(-0.5, 0.5);
+      addPart({ type: 'dust', x: r.x + rr(-6, 6), y: r.y, a, d: rr(8, 16), s: rr(1, 2), dur: 0.45 });
+    }
+    if (inPatch(r.x, r.y)) {
+      for (let i = 0; i < 4; i++) addPart({ type: 'blade', x: r.x + rr(-16, 16), y: r.y + rr(0, 4), lean: rr(-1, 1) * 9, h: rr(12, 20), dur: 0.8 });
+    }
+  }
+
+  function separateRabbits() {
+    const a = rabbits[0], b = rabbits[1];
+    if (a.height > 6 || b.height > 6) return; // you can hop clean over each other
+    const dx = b.x - a.x, dy = (b.y - a.y) * 1.5, d = Math.hypot(dx, dy), min = 42;
+    if (d < min && d > 0.01) {
+      const push = (min - d) / 2, nx = dx / d, ny = dy / d;
+      a.x -= nx * push; a.y -= ny * push / 1.5; b.x += nx * push; b.y += ny * push / 1.5;
+    }
+  }
+
+  // ---------- rabbit interactions ----------
+  const cd = { boop: 2, groom: 6, leap: 0, snug: 0 };
+  let apartT = 0;
+  function interact(dt) {
+    for (const k in cd) cd[k] = Math.max(0, cd[k] - dt);
+    const a = rabbits[active], b = rabbits[1 - active];
+    const d = dist(a, b);
+    const bothAwake = !isAsleep(a) && !isAsleep(b);
+
+    // The waiting rabbit watches the one you control.
+    if (!isAsleep(b) && !b.hopping && !b.auto && !isBusy(b) && !(b.action && b.action.type === 'tug') && Math.abs(a.x - b.x) > 24) {
+      b.facing = Math.sign(a.x - b.x);
+    }
+    b.look = { x: a.x, y: a.y - a.height - 22 * a.scale };
+    // A napping partner wakes up when you come back to it.
+    if (isAsleep(b) && !b.snuggle && !isAsleep(a) && d < 140 && b.wakeDelay <= 0) { b.wakeDelay = 0.3; note('welcome'); }
+    if (!(a.sniff > 0.15)) a.look = a.target || (d < 260 ? { x: b.x, y: b.y - 22 * b.scale } : null);
+
+    // Leapfrog: hop clean over your partner.
+    if (cd.leap <= 0 && a.height > a.hopH * a.scale * 0.5 && Math.abs(a.x - b.x) < 12 && Math.abs(a.y - b.y) < 18) {
+      cd.leap = 1.2;
+      if (!isAsleep(b) && !isBusy(b)) { b.action = null; startAction(b, 'duck', 0.5, { lock: true }); }
+      award(1, 'leapfrog!', b.x, b.y - 40 * b.scale);
+      note('leapfrog');
+    }
+
+    // Nose boop: both stopped and touching.
+    if (cd.boop <= 0 && d < 54 && bothAwake && !a.hopping && !b.hopping && !isBusy(a) && !isBusy(b) && !b.auto &&
+        a.height < 1 && b.height < 1 && !(a.action && a.action.type !== 'groom') && !(b.action && b.action.type !== 'groom')) {
+      cd.boop = 5;
+      const side = Math.sign(b.x - a.x) || 1;
+      a.facing = side; b.facing = -side;
+      startAction(a, 'boop', 0.8, { lock: true }); startAction(b, 'boop', 0.8, { lock: true });
+      addPart({ type: 'heart', x: (a.x + b.x) / 2, y: Math.min(a.y, b.y) - 34 * RS, dur: 1.5, s: 7, delay: 0.3 });
+      note('boop');
+    }
+
+    // Mutual grooming: stay still together and the waiting one grooms you.
+    if (cd.groom <= 0 && d < 90 && a.still > 2.5 && b.still > 2.5 && !a.action && !b.action && !b.auto && bothAwake) {
+      cd.groom = 12;
+      goBeside(b, a, () => {
+        if (a.hopping || a.action || isAsleep(b)) return;
+        const side = Math.sign(a.x - b.x) || 1;
+        b.facing = side; a.facing = -side;
+        startAction(b, 'groomOther', 3); startAction(a, 'groomed', 3);
+        for (let i = 0; i < 2; i++) addPart({ type: 'heart', x: a.x + rr(-10, 10), y: a.y - 40 * a.scale, dur: 1.4, s: 5, delay: 0.6 + i * 1.1 });
+        note('groom');
+      });
+    }
+
+    // Snuggle: when you nod off, your partner hops over and naps against you.
+    if (isAsleep(a) && !isAsleep(b) && !b.auto && !isBusy(b) && d < 220 && !b.snuggleTried) {
+      b.snuggleTried = true;
+      if (b.action) b.action = null;
+      goBeside(b, a, () => { if (isAsleep(a)) { sleep(b); b.snuggle = a.snuggle = true; note('snuggle'); } });
+    }
+    if (!isAsleep(a)) b.snuggleTried = false;
+    if (isAsleep(a) && isAsleep(b) && d < 70) {
+      cd.snug -= 0; if (cd.snug <= 0) { cd.snug = 3.5; addPart({ type: 'heart', x: (a.x + b.x) / 2, y: Math.min(a.y, b.y) - 26 * RS, dur: 1.8, s: 5 }); }
+    }
+
+    // Reunion after a long time apart.
+    if (d > 600) apartT += dt;
+    else if (d < 120) {
+      if (apartT > 12 && bothAwake) {
+        a.pendingBinky = 0.05; b.pendingBinky = 0.25;
+        for (let i = 0; i < 3; i++) addPart({ type: 'heart', x: (a.x + b.x) / 2 + rr(-16, 16), y: Math.min(a.y, b.y) - 40 * RS, dur: 1.6, s: rr(5, 8), delay: i * 0.25 });
+        note('reunion');
+      }
+      apartT = 0;
+    }
+  }
+
+  function callOther() {
+    const a = rabbits[active], b = rabbits[1 - active];
+    if (isBusy(b)) return;
+    b.action = null; b.snuggle = false;
+    perk(b, () => goBeside(b, a, () => { cd.boop = 0; }));
+    addPart({ type: 'text', x: b.x, y: b.y - 46 * b.scale, str: '!', size: 22, dur: 0.7 });
+    note('call');
+  }
+
+  // ---------- drawing rabbits ----------
+  function drawRabbit(r, t, isActive) {
+    const A = r.action, type = A ? A.type : null, k = A ? Math.min(1, A.t / A.dur) : 0;
+    const lying = type === 'sleep' || (type === 'wake' && k < 0.3);
+    ctx.save();
+    ctx.translate(r.x, r.y);
+    let air = r.hopping ? Math.sin(r.phase * Math.PI) : 0;
+    if (type === 'binky') air = Math.sin(k * Math.PI);
+    ctx.fillStyle = 'rgba(17,17,17,0.18)';
+    ctx.beginPath();
+    if (lying) ctx.ellipse(0, 0, 24 * r.scale, 5 * r.scale, 0, 0, Math.PI * 2);
+    else ctx.ellipse(0, 0, 17 * r.scale * (1 - air * 0.35), 4.5 * r.scale * (1 - air * 0.35), 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (lying) { drawLying(r, t); ctx.restore(); drawMarker(r, t, isActive, 26); return; }
+
+    // Pose parameters.
+    let tilt = 0, stX = 1, stY = 1, headDx = 0, headDy = 0, paws = air > 0.05 ? 'air' : 'stand', eyes = 'open', twist = 1, cheeks = 0;
+    if (r.hopping) tilt = (r.phase < 0.5 ? -0.22 : 0.18) * air;
+    const sq = r.squash * 0.18, st = air * 0.12;
+    stX = 1 + sq + st; stY = 1 - sq - st * 0.6;
+    switch (type) {
+      case 'binky': twist = Math.cos(k * Math.PI * 2); tilt = -0.25 * Math.sin(k * Math.PI * 2); eyes = 'happy'; break;
+      case 'perk': eyes = 'wide'; break;
+      case 'wake':
+        if (k < 0.65) { stX = 1.28; stY = 0.74; tilt = 0.05; paws = 'reach'; eyes = 'closed'; headDy = 4; }
+        else { headDx = Math.sin(A.t * 45); eyes = 'closed'; }
+        break;
+      case 'munch': headDy = 3 + Math.sin(A.t * 32); cheeks = 1; eyes = 'happy'; break;
+      case 'groom': tilt = -0.32; headDy = -3; paws = 'groom'; eyes = 'closed'; break;
+      case 'groomOther': tilt = 0.14; headDx = 3; headDy = 3 + Math.sin(A.t * 9) * 1.6; eyes = 'closed'; break;
+      case 'groomed': tilt = 0.05; headDy = 2 + Math.sin(t * 2) * 0.5; eyes = 'happy'; break;
+      case 'boop': { const kk = Math.sin(k * Math.PI); headDx = 4 * kk; tilt = 0.12 * kk; eyes = kk > 0.5 ? 'happy' : 'open'; break; }
+      case 'duck': stX = 1.12; stY = 0.8; headDy = 3; eyes = 'closed'; break;
+      case 'tug': tilt = -0.3 + Math.sin(A.t * 28) * 0.04; headDx = -2; paws = 'tug'; eyes = 'closed'; break;
+    }
+    if (r.blink > 0 && eyes === 'open') eyes = 'closed';
+
+    ctx.translate(0, -r.height);
+    ctx.scale(r.facing * r.scale * twist, r.scale);
+    ctx.scale(stX, stY);
+    ctx.rotate(tilt);
+    ctx.fillStyle = INK;
+    const nib = r.nibble > 0 ? Math.sin(r.nibble * 24) * 1.2 + 3 : 0;
+    const breathe = air > 0.05 ? 0 : Math.sin(t * 3 + r.x) * 0.5;
+
+    // Hind leg: tucked when grounded, kicked back in the air, braced when tugging.
+    ctx.beginPath();
+    if (paws === 'air') ctx.ellipse(-13 - 6 * air, -8, 10 + 2 * air, 3.4, 0.25 * air, 0, Math.PI * 2);
+    else if (paws === 'tug') ctx.ellipse(-12, -3, 10, 3, -0.2, 0, Math.PI * 2);
+    else ctx.ellipse(-6, -2.5, 9, 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Haunch + body.
+    ctx.beginPath(); ctx.arc(-9, -11 + breathe, 10, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(-1, -14 + breathe, 15, 10 + breathe * 0.5, -0.12, 0, Math.PI * 2); ctx.fill();
+    // Front paws.
+    const hx = 12 + headDx, hy = -23 + headDy + nib;
+    ctx.beginPath();
+    if (paws === 'air') ctx.ellipse(11 + 4 * air, -9, 6, 2.6, -0.3 * air, 0, Math.PI * 2);
+    else if (paws === 'reach') ctx.ellipse(19, -4, 9, 2.6, 0, 0, Math.PI * 2);
+    else if (paws === 'tug') ctx.ellipse(17, -13, 8, 2.6, -0.25, 0, Math.PI * 2);
+    else if (paws === 'groom') ctx.ellipse(hx + 6, hy + 4 + Math.sin(t * 13) * 2.5, 2.6, 4, 0.3, 0, Math.PI * 2);
+    else ctx.ellipse(9, -3 + nib * 0.3, 3, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Tail.
+    const tailBob = r.hopping ? Math.sin(r.phase * Math.PI * 2) * 2 : 0;
+    ctx.beginPath(); ctx.arc(-19, -16 + tailBob, 4.5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(-21, -18 + tailBob, 3, 0, Math.PI * 2); ctx.fill();
+    // Head, snout (twitches faster when sniffing), cheeks.
+    const noseRate = 5 + r.sniff * 20, noseAmp = 0.35 + r.sniff * 0.6;
+    const noseY = Math.sin(t * noseRate) * noseAmp;
+    ctx.beginPath(); ctx.arc(hx, hy, 7.5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(hx + 5, hy + 2.5 + noseY, 4.5, 3.6, 0.25, 0, Math.PI * 2); ctx.fill();
+    if (cheeks) { ctx.beginPath(); ctx.arc(hx + 2.5, hy + 4, 4.8 + Math.sin(A.t * 32) * 0.6, 0, Math.PI * 2); ctx.fill(); }
+    // Ears.
+    const e = r.ear + r.twitch * Math.sin(t * 40) * 0.12;
+    drawEar(hx - 2, hy - 5, -1.85 + e * 1.1, 15, 3.6, false);
+    drawEar(hx + 1, hy - 5.5, -1.45 + e, 15.5, 3.8, r.floppy);
+    // Sniff lines in front of the nose.
+    if (r.sniff > 0.3 && !A) {
+      ctx.strokeStyle = INK; ctx.lineWidth = 1; ctx.globalAlpha = (r.sniff - 0.3) * 1.4;
+      const w = (t * 3) % 1;
+      for (let i = 0; i < 2; i++) { ctx.beginPath(); ctx.arc(hx + 10 + i * 4 + w * 3, hy + 2, 3 + i * 2, -0.8, 0.8); ctx.stroke(); }
+      ctx.globalAlpha = 1;
+    }
+    drawEye(r, hx + 3, hy - 1.5, eyes, A ? A.t : t);
+    ctx.restore();
+    drawMarker(r, t, isActive, 58);
+  }
+
+  function drawEye(r, x, y, mode, t) {
+    ctx.fillStyle = PAPER; ctx.strokeStyle = PAPER; ctx.lineWidth = 1.1; ctx.lineCap = 'round';
+    if (mode === 'closed') { ctx.beginPath(); ctx.arc(x, y - 0.6, 1.9, 0.3, Math.PI - 0.3); ctx.stroke(); return; }
+    if (mode === 'happy') { ctx.beginPath(); ctx.arc(x, y + 1.2, 1.9, Math.PI + 0.35, -0.35); ctx.stroke(); return; }
+    const R = mode === 'wide' ? 2.6 : 2.1;
+    ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2); ctx.fill();
+    let px = 0.5, py = 0;
+    if (r.look) {
+      const lx = (r.look.x - r.x) * r.facing, ly = r.look.y - (r.y - r.height - 22 * r.scale), n = Math.hypot(lx, ly);
+      if (n > 1) { px = lx / n * 0.95; py = ly / n * 0.8; }
+    }
+    ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(x + px, y + py, 1.15, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Flopped on its side, legs out, breathing.
+  function drawLying(r, t) {
+    const br = 1 + Math.sin(t * 2.2 + r.x) * 0.05;
+    ctx.scale(r.facing * r.scale, r.scale);
+    ctx.fillStyle = INK;
+    ctx.beginPath(); ctx.ellipse(-21, -3, 7, 2.6, 0.2, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(-10, -9 * br, 8.5 * br, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(0, -8 * br, 19, 8 * br, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(-19, -12, 3.8, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(17, -2, 5, 2, 0.1, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(14, -8, 7, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(19.5, -6.5, 4, 3.3, 0.1, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(2, -15, 10, 3, -0.18, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(3, -11.5, 9.5, 2.8, 0.05, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = PAPER; ctx.lineWidth = 1.1; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.arc(16.5, -10, 1.9, 0.3, Math.PI - 0.3); ctx.stroke();
+  }
+
+  function drawMarker(r, t, isActive, h) {
+    if (!isActive) return;
+    const ay = r.y - r.height - h * r.scale + Math.sin(t * 4) * 3;
+    const pop = Math.max(0, 1 - (t - swapAt) * 3);
+    const s = 1 + pop * 0.6;
+    ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath(); ctx.moveTo(r.x, ay - 12 * s); ctx.lineTo(r.x, ay); ctx.moveTo(r.x - 5 * s, ay - 5 * s); ctx.lineTo(r.x, ay); ctx.lineTo(r.x + 5 * s, ay - 5 * s); ctx.stroke();
+  }
+
+  function drawEar(x, y, ang, len, w, floppy) {
+    ctx.save();
+    ctx.translate(x, y); ctx.rotate(ang + Math.PI / 2);
+    ctx.beginPath();
+    if (floppy) {
+      ctx.moveTo(-w * 0.8, 0);
+      ctx.quadraticCurveTo(-w, -len * 0.55, 0, -len * 0.62);
+      ctx.quadraticCurveTo(len * 0.45, -len * 0.7, len * 0.55, -len * 0.25);
+      ctx.quadraticCurveTo(len * 0.35, -len * 0.42, w * 0.8, -len * 0.35);
+      ctx.lineTo(w * 0.8, 0);
+    } else ctx.ellipse(0, -len / 2, w, len / 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // ---------- carrots ----------
+  const carrots = [];
+  let score = 0, streak = 0, lastCollect = -99;
+  function spawnCarrot() {
+    for (let tries = 0; tries < 200; tries++) {
+      let x, y;
+      if (rand() < 0.7) {
+        const p = patches[Math.floor(rand() * patches.length)];
+        const a = rand() * Math.PI * 2, d = Math.sqrt(rand()) * p.r * 0.85;
+        x = p.x + Math.cos(a) * d; y = p.y + Math.sin(a) * d * 0.8;
+      } else { x = rr(60, WORLD_W - 60); y = rr(80, WORLD_H - 60); }
+      x = clamp(x, 60, WORLD_W - 60); y = clamp(y, 80, WORLD_H - 60);
+      if (rabbits.some(r => Math.hypot(r.x - x, r.y - y) < 280)) continue;
+      if (carrots.some(c => Math.hypot(c.x - x, c.y - y) < 160)) continue;
+      carrots.push({ x, y, reveal: 0, sway: rand() * 6, grass: makeFrontGrass(x, y), scentT: 0 });
+      return;
+    }
+    carrots.push({ x: rr(60, WORLD_W - 60), y: rr(80, WORLD_H - 60), reveal: 0, sway: 0, grass: [], scentT: 0 });
+  }
+  function makeFrontGrass(x, y) {
+    const out = [];
+    for (let i = 0; i < 6; i++) { const bx = x + rr(-10, 10); out.push([bx, y + rr(1, 4), bx + rr(-5, 5), y - rr(8, 16)]); }
+    return out;
+  }
+
+  function drawCarrotShape(top, w, len) {
+    ctx.beginPath();
+    ctx.moveTo(-w, top + 1); ctx.quadraticCurveTo(0, top - w * 0.5, w, top + 1);
+    ctx.lineTo(w * 0.25, top + len); ctx.quadraticCurveTo(0, top + len + 3, -w * 0.25, top + len);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+  function drawLeaves(top, s, sway, alpha) {
+    ctx.globalAlpha = alpha; ctx.strokeStyle = INK; ctx.lineWidth = 1.6;
+    for (let k = -1; k <= 1; k++) {
+      ctx.beginPath(); ctx.moveTo(0, top);
+      ctx.quadraticCurveTo((k * 6 + sway * 10) * s, top - 9 * s, (k * 8 + sway * 16) * s, top - (18 - Math.abs(k) * 4) * s);
+      ctx.stroke();
+      ctx.beginPath(); ctx.ellipse((k * 6 + sway * 12) * s, top - (13 - Math.abs(k) * 3) * s, 2.2 * s, 4 * s, k * 0.5 + sway, 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+
+  function drawCarrot(c, t) {
+    const sway = Math.sin(t * 2 + c.sway) * 0.15;
+    const rv = c.reveal;
+    ctx.save(); ctx.translate(c.x, c.y);
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const top = -10 - 8 * rv;
+    drawLeaves(top, 1, sway, 0.4 + 0.6 * rv);
+    if (rv > 0.02) {
+      ctx.globalAlpha = rv; ctx.fillStyle = PAPER; ctx.strokeStyle = INK; ctx.lineWidth = 1.8;
+      drawCarrotShape(top, 6, 22);
+      ctx.lineWidth = 1;
+      for (let k = 0; k < 4; k++) { const yy = top + 5 + k * 4; const w = 5 - k * 1.1; ctx.beginPath(); ctx.moveTo(-w, yy); ctx.lineTo(-w + 3, yy + 1); ctx.stroke(); ctx.beginPath(); ctx.moveTo(w, yy + 2); ctx.lineTo(w - 2.5, yy + 3); ctx.stroke(); }
+      ctx.lineWidth = 1.4;
+      const s = 1 + Math.sin(t * 5) * 0.15;
+      for (let k = 0; k < 3; k++) {
+        const a = -2.4 + k * 0.6;
+        ctx.beginPath(); ctx.moveTo(Math.cos(a) * 18 * s, top + Math.sin(a) * 18 * s); ctx.lineTo(Math.cos(a) * 24 * s, top + Math.sin(a) * 24 * s); ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = INK; ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    for (const g of c.grass) { ctx.moveTo(g[0] - c.x, g[1] - c.y); ctx.quadraticCurveTo(g[0] - c.x, g[3] - c.y + 6, g[2] - c.x, g[3] - c.y); }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function award(pts, label, x, y) {
+    score += pts; scoreEl.textContent = score;
+    scoreEl.parentElement.animate?.([{ transform: 'scale(1.3)' }, { transform: 'scale(1)' }], { duration: 260, easing: 'ease-out' });
+    addPart({ type: 'text', x, y, str: '+' + pts, size: 22, dur: 1 });
+    if (label) addPart({ type: 'text', x, y: y + 18, str: label, size: 14, dur: 1.1 });
+  }
+
+  function collect(c, r, now) {
+    carrots.splice(carrots.indexOf(c), 1);
+    addPart({ type: 'burst', x: c.x, y: c.y - 18, dur: 0.7, ...burstShape(9, 6), big: 1 });
+    streak = now - lastCollect < 5 ? streak + 1 : 1;
+    lastCollect = now;
+    award(streak, streak > 1 ? '×' + streak : '', c.x, c.y - 44);
+    r.target = null; r.auto = null; r.action = null;
+    r.facing = Math.sign(c.x - r.x) || r.facing;
+    startAction(r, 'munch', 0.45, { lock: true, onEnd: () => binky(r) });
+    for (let i = 0; i < 6; i++) addPart({ type: 'crumb', x: r.x + 18 * r.facing * r.scale, y: r.y - 18 * r.scale, vx: rr(-60, 60), vy: rr(-120, -40), dur: rr(0.4, 0.7) });
+    note('collect:' + r.name);
+    const o = other(r), d = dist(o, r);
+    if (!isAsleep(o) && !isBusy(o)) {
+      if (d < 110) {
+        o.action = null; o.auto = null; o.facing = Math.sign(r.x - o.x) || 1;
+        startAction(o, 'munch', 0.45, { lock: true, onEnd: () => binky(o) });
+        award(1, 'shared!', o.x, o.y - 60 * o.scale);
+        note('share');
+      } else if (d < 240) { o.pendingBinky = 0.7; note('joy'); }
+    }
+    spawnCarrot();
+  }
+
+  // ---------- giant carrot ----------
+  let giant = null, giantT = 20;
+  function spawnGiant() {
+    for (let tries = 0; tries < 200; tries++) {
+      const x = rr(200, WORLD_W - 200), y = rr(220, WORLD_H - 200);
+      if (rabbits.some(r => Math.hypot(r.x - x, r.y - y) < 350)) continue;
+      if (carrots.some(c => Math.hypot(c.x - x, c.y - y) < 120)) continue;
+      giant = { x, y, progress: 0, tuggers: 0, born: 0 };
+      note('giant-spawn');
+      return;
+    }
+  }
+  function updateGiant(dt, now) {
+    if (!giant) { giantT -= dt; if (giantT <= 0) spawnGiant(); return; }
+    giant.born += dt;
+    let n = 0;
+    for (const r of rabbits) {
+      const near = Math.hypot(r.x - giant.x, (r.y - giant.y) * 1.3) < 58;
+      const tugging = r.action && r.action.type === 'tug';
+      const free = !r.hopping && !r.auto && !isAsleep(r) && !(r.action && r.action.type !== 'tug');
+      if (near && !tugging && free && r.still > 0.15) { r.facing = Math.sign(giant.x - r.x) || 1; startAction(r, 'tug', Infinity); tugging || note('tug:' + r.name); }
+      else if (!near && tugging) r.action = null;
+      if (r.action && r.action.type === 'tug') n++;
+    }
+    giant.tuggers = n;
+    if (n === 2) giant.progress += dt / 1.1;
+    else giant.progress = Math.max(0, giant.progress - dt * 0.6);
+    if (n === 1) {
+      // Straining alone: little sweat drops, and a look over at the partner.
+      const r = rabbits.find(q => q.action && q.action.type === 'tug');
+      r.look = { x: other(r).x, y: other(r).y };
+      r.sweatT -= dt;
+      if (r.sweatT <= 0) { r.sweatT = 0.5; addPart({ type: 'sweat', x: r.x - 6 * r.facing, y: r.y - 38 * r.scale, vx: -r.facing * rr(20, 50), vy: rr(-60, -30), dur: 0.5 }); }
+    }
+    if (giant.progress >= 1) {
+      const g = giant; giant = null; giantT = 45;
+      addPart({ type: 'burst', x: g.x, y: g.y - 30, dur: 1, ...burstShape(16, 12), big: 2 });
+      addPart({ type: 'flyingCarrot', x: g.x, y: g.y, dur: 1.1 });
+      for (const r of rabbits) { r.action = null; r.pendingBinky = 0.05 + rabbits.indexOf(r) * 0.15; }
+      for (let i = 0; i < 3; i++) addPart({ type: 'heart', x: g.x + rr(-20, 20), y: g.y - 60, dur: 1.6, s: rr(5, 8), delay: 0.2 + i * 0.2 });
+      award(5, 'teamwork!', g.x, g.y - 80);
+      note('giant');
+    }
+  }
+  function drawGiant(t) {
+    const g = giant, p = g.progress;
+    const wob = g.tuggers ? Math.sin(t * 30) * (g.tuggers === 2 ? 2.5 : 1) : 0;
+    ctx.save(); ctx.translate(g.x + wob, g.y);
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    // Soil mound.
+    ctx.strokeStyle = INK; ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.ellipse(0, 2, 30, 7, 0, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
+    ctx.lineWidth = 1; ctx.globalAlpha = 0.5;
+    for (let i = -3; i <= 3; i++) { ctx.beginPath(); ctx.moveTo(i * 8, 4); ctx.lineTo(i * 8 + 4, 7); ctx.stroke(); }
+    ctx.globalAlpha = 1;
+    // Fat shoulders of the carrot rise as it's pulled.
+    const top = -10 - p * 22;
+    ctx.save(); ctx.beginPath(); ctx.rect(-40, -200, 80, 200); ctx.clip();
+    ctx.fillStyle = PAPER; ctx.lineWidth = 2.2;
+    drawCarrotShape(top, 16, 60);
+    ctx.lineWidth = 1.2;
+    for (let k = 0; k < 4; k++) { const yy = top + 7 + k * 6; ctx.beginPath(); ctx.moveTo(-12 + k, yy); ctx.lineTo(-6 + k, yy + 2); ctx.stroke(); ctx.beginPath(); ctx.moveTo(12 - k, yy + 3); ctx.lineTo(7 - k, yy + 5); ctx.stroke(); }
+    ctx.restore();
+    drawLeaves(top, 2.1, Math.sin(t * 1.6) * 0.1, 1);
+    ctx.globalAlpha = 1;
+    // Pull progress: an ink arc that fills as the two rabbits heave.
+    if (p > 0.02) {
+      ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0, top - 22, 52, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2); ctx.stroke();
+    }
+    ctx.restore();
+  }
+  function drawGiantPointer(t) {
+    if (!giant) return;
+    const sx = giant.x - cam.x + vw / 2, sy = giant.y - 30 - cam.y + vh / 2;
+    const m = 34;
+    if (sx > -10 && sx < vw + 10 && sy > -10 && sy < vh + 10) return;
+    const px = clamp(sx, m, vw - m), py = clamp(sy, m + 50, vh - m - 70);
+    const a = Math.atan2(sy - py, sx - px);
+    ctx.save(); ctx.translate(px, py);
+    const pulse = 1 + Math.sin(t * 4) * 0.06;
+    ctx.scale(pulse, pulse);
+    ctx.fillStyle = PAPER; ctx.strokeStyle = INK; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(0, 0, 17, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(Math.cos(a) * 21, Math.sin(a) * 21); ctx.lineTo(Math.cos(a + 0.35) * 17, Math.sin(a + 0.35) * 17); ctx.lineTo(Math.cos(a - 0.35) * 17, Math.sin(a - 0.35) * 17); ctx.closePath(); ctx.fillStyle = INK; ctx.fill();
+    ctx.translate(0, 7); ctx.lineWidth = 1.4;
+    ctx.fillStyle = PAPER; ctx.beginPath(); ctx.moveTo(-7, -2); ctx.quadraticCurveTo(0, -6, 7, -2); ctx.lineTo(0, 6); ctx.closePath(); ctx.fill(); ctx.stroke();
+    drawLeaves(-3, 0.7, 0, 1);
+    ctx.restore(); ctx.globalAlpha = 1;
+  }
+
+  // ---------- particles ----------
+  const parts = [];
+  function addPart(p) { p.t = -(p.delay || 0); parts.push(p); return p; }
+  function burstShape(nl, nd) {
+    const lines = [], dots = [];
+    for (let i = 0; i < nl; i++) lines.push({ a: rand() * Math.PI * 2, len: rr(10, 22), d: rr(8, 14) });
+    for (let i = 0; i < nd; i++) dots.push({ a: rand() * Math.PI * 2, d: rr(14, 30), s: rr(1.2, 2.8) });
+    return { lines, dots };
+  }
+  function heartPath(x, y, s) {
+    ctx.beginPath();
+    ctx.moveTo(x, y + s * 0.9);
+    ctx.bezierCurveTo(x - s * 1.4, y - s * 0.1, x - s * 0.7, y - s * 1.2, x, y - s * 0.4);
+    ctx.bezierCurveTo(x + s * 0.7, y - s * 1.2, x + s * 1.4, y - s * 0.1, x, y + s * 0.9);
+    ctx.fill();
+  }
+  const GROUND_PARTS = new Set(['dust', 'scent', 'ring']);
+  function stepParts(dt) {
+    for (let i = parts.length - 1; i >= 0; i--) { parts[i].t += dt; if (parts[i].t >= parts[i].dur) parts.splice(i, 1); }
+  }
+  function drawParts(ground) {
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    for (const p of parts) {
+      if (p.t < 0 || GROUND_PARTS.has(p.type) !== ground) continue;
+      const k = p.t / p.dur, e = 1 - (1 - k) ** 3;
+      ctx.strokeStyle = INK; ctx.fillStyle = INK; ctx.globalAlpha = 1 - k;
+      switch (p.type) {
+        case 'dust': {
+          const d = p.d * e;
+          ctx.beginPath(); ctx.arc(p.x + Math.cos(p.a) * d, p.y - Math.abs(Math.sin(p.a)) * d * 0.3 - e * 3, p.s * (1 - k * 0.5), 0, Math.PI * 2); ctx.fill();
+          break;
+        }
+        case 'scent': {
+          ctx.globalAlpha = Math.sin(k * Math.PI) * p.alpha; ctx.lineWidth = 1.2;
+          const y0 = p.y - e * 34;
+          ctx.beginPath();
+          for (let j = 0; j <= 8; j++) { const yy = y0 - j * 2.2; const xx = p.x + Math.sin(j * 0.9 + p.t * 6 + p.ph) * 3; j ? ctx.lineTo(xx, yy) : ctx.moveTo(xx, yy); }
+          ctx.stroke();
+          break;
+        }
+        case 'ring': {
+          ctx.lineWidth = 1.6;
+          ctx.beginPath(); ctx.ellipse(p.x, p.y, 6 + k * 16, (6 + k * 16) * 0.45, 0, 0, Math.PI * 2); ctx.stroke();
+          break;
+        }
+        case 'blade': {
+          ctx.globalAlpha = 1 - k * k; ctx.lineWidth = 1.4;
+          const lean = p.lean * Math.cos(k * 9) * (1 - k);
+          ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.quadraticCurveTo(p.x + lean * 0.3, p.y - p.h * 0.6, p.x + lean, p.y - p.h); ctx.stroke();
+          break;
+        }
+        case 'heart':
+          ctx.globalAlpha = k < 0.15 ? k / 0.15 : 1 - (k - 0.15) / 0.85;
+          heartPath(p.x + Math.sin(p.t * 5) * 3, p.y - e * 26, p.s * (0.7 + Math.min(1, k * 6) * 0.3));
+          break;
+        case 'z':
+          ctx.globalAlpha = Math.sin(k * Math.PI);
+          ctx.font = `italic ${p.s * (0.7 + k * 0.6)}px Georgia, serif`; ctx.textAlign = 'center';
+          ctx.fillText('z', p.x + e * 14 + Math.sin(p.t * 3) * 3, p.y - e * 30);
+          break;
+        case 'crumb':
+          ctx.beginPath(); ctx.arc(p.x + p.vx * p.t, p.y + p.vy * p.t + 300 * p.t * p.t, 1.4, 0, Math.PI * 2); ctx.fill();
+          break;
+        case 'sweat': {
+          const x = p.x + p.vx * p.t, y = p.y + p.vy * p.t + 200 * p.t * p.t;
+          ctx.lineWidth = 1.2; ctx.fillStyle = PAPER;
+          ctx.beginPath(); ctx.moveTo(x, y - 4); ctx.quadraticCurveTo(x + 3, y, x, y + 2); ctx.quadraticCurveTo(x - 3, y, x, y - 4); ctx.fill(); ctx.stroke();
+          break;
+        }
+        case 'text':
+          ctx.font = `italic ${p.size}px Georgia, serif`; ctx.textAlign = 'center';
+          ctx.fillText(p.str, p.x, p.y - e * 30);
+          break;
+        case 'burst': {
+          const sc = p.big;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          for (const l of p.lines) {
+            const r0 = (l.d + e * 18) * sc, r1 = r0 + l.len * (1 - k * 0.6) * sc;
+            ctx.moveTo(p.x + Math.cos(l.a) * r0, p.y + Math.sin(l.a) * r0);
+            ctx.lineTo(p.x + Math.cos(l.a) * r1, p.y + Math.sin(l.a) * r1);
+          }
+          ctx.stroke();
+          for (const d of p.dots) { ctx.beginPath(); ctx.arc(p.x + Math.cos(d.a) * d.d * (0.6 + e) * sc, p.y + Math.sin(d.a) * d.d * (0.6 + e) * sc, d.s, 0, Math.PI * 2); ctx.fill(); }
+          break;
+        }
+        case 'flyingCarrot': {
+          ctx.globalAlpha = 1 - k * k;
+          ctx.save(); ctx.translate(p.x + k * 20, p.y - 30 - Math.sin(k * Math.PI) * 90); ctx.rotate(k * 5);
+          ctx.fillStyle = PAPER; ctx.lineWidth = 2.2; drawCarrotShape(-30, 16, 60); drawLeaves(-30, 2, 0, 1 - k * k);
+          ctx.restore();
+          break;
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // ---------- camera ----------
+  const cam = { x: rabbits[0].x, y: rabbits[0].y };
+  function camTarget() {
+    const r = rabbits[active];
+    const x = WORLD_W <= vw ? WORLD_W / 2 : clamp(r.x, vw / 2, WORLD_W - vw / 2);
+    const y = WORLD_H <= vh ? WORLD_H / 2 : clamp(r.y - 20, vh / 2, WORLD_H - vh / 2);
+    return { x, y };
+  }
+  const screenToWorld = (sx, sy) => ({ x: sx - vw / 2 + cam.x, y: sy - vh / 2 + cam.y });
+
+  // ---------- input ----------
+  const keys = new Set();
+  let swipe = null;
+  let swapAt = -9, swaps = 0, hintTimer = 0, moved = false;
+  function showHint(text, secs) { hintEl.textContent = text; hintEl.style.opacity = '1'; hintTimer = secs; }
+  function hideHint() { hintEl.style.opacity = '0'; hintTimer = 0; }
+  function firstMove() { if (!moved) { moved = true; hideHint(); } }
+
+  function swap() {
+    const old = rabbits[active];
+    old.target = null; old.dir = { x: 0, y: 0 }; old.auto = null;
+    active = 1 - active;
+    const n = rabbits[active];
+    n.auto = null; n.target = null; n.snuggle = false;
+    if (n.action && !n.action.lock) n.action = null;
+    if (!n.action) perk(n);
+    n.still = 0; n.didGroom = false;
+    swapAt = performance.now() / 1000;
+    swaps++;
+    if (swaps === 1) showHint('tap the other rabbit to call it over', 4);
+    swapBtn.blur();
+    note('swap');
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) swap(); return; }
+    const k = e.key.toLowerCase();
+    if (k === 'c' && !e.repeat) { callOther(); return; }
+    if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd'].includes(k)) {
+      e.preventDefault(); keys.add(k); rabbits[active].target = null; firstMove();
+    }
+  });
+  window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+  window.addEventListener('blur', () => keys.clear());
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (swipe) return;
+    e.preventDefault();
+    canvas.setPointerCapture?.(e.pointerId);
+    swipe = { id: e.pointerId, sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, t0: performance.now(), moved: false };
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!swipe || e.pointerId !== swipe.id) return;
+    swipe.x = e.clientX; swipe.y = e.clientY;
+    const dx = swipe.x - swipe.sx, dy = swipe.y - swipe.sy, d = Math.hypot(dx, dy);
+    if (!swipe.moved && d > 10) { swipe.moved = true; rabbits[active].target = null; firstMove(); }
+    if (d > 70) { swipe.sx = swipe.x - dx / d * 70; swipe.sy = swipe.y - dy / d * 70; }
+  });
+  function endPointer(e) {
+    if (!swipe || e.pointerId !== swipe.id) return;
+    const dt = performance.now() - swipe.t0;
+    const r = rabbits[active];
+    if (!swipe.moved) {
+      if (dt < 250 || e.pointerType === 'mouse') {
+        const w = screenToWorld(e.clientX, e.clientY);
+        const b = rabbits[1 - active];
+        if (Math.hypot(w.x - b.x, w.y - (b.y - 16 * b.scale)) < 34) callOther();
+        else {
+          r.target = { x: clamp(w.x, 24, WORLD_W - 24), y: clamp(w.y, 40, WORLD_H - 20) };
+          addPart({ type: 'ring', x: r.target.x, y: r.target.y, dur: 0.6 });
+          firstMove();
+        }
+      }
+    } else if (dt < 300) {
+      const dx = swipe.x - swipe.sx, dy = swipe.y - swipe.sy, d = Math.hypot(dx, dy) || 1;
+      r.target = { x: clamp(r.x + dx / d * 160, 24, WORLD_W - 24), y: clamp(r.y + dy / d * 160, 40, WORLD_H - 20) };
+    }
+    r.dir = { x: 0, y: 0 };
+    swipe = null;
+  }
+  canvas.addEventListener('pointerup', endPointer);
+  canvas.addEventListener('pointercancel', endPointer);
+  swapBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); swap(); });
+  swapBtn.addEventListener('click', (e) => { if (e.detail === 0) swap(); });
+  document.addEventListener('gesturestart', (e) => e.preventDefault());
+  document.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  function readInput() {
+    const r = rabbits[active];
+    let x = 0, y = 0;
+    if (keys.has('arrowleft') || keys.has('a')) x -= 1;
+    if (keys.has('arrowright') || keys.has('d')) x += 1;
+    if (keys.has('arrowup') || keys.has('w')) y -= 1;
+    if (keys.has('arrowdown') || keys.has('s')) y += 1;
+    if (x || y) { const d = Math.hypot(x, y); r.dir = { x: x / d, y: y / d }; return; }
+    if (swipe && swipe.moved) {
+      const dx = swipe.x - swipe.sx, dy = swipe.y - swipe.sy, d = Math.hypot(dx, dy);
+      r.dir = d > 6 ? { x: dx / d, y: dy / d } : { x: 0, y: 0 };
+      return;
+    }
+    r.dir = { x: 0, y: 0 };
+  }
+
+  // ---------- main loop ----------
+  for (let i = 0; i < CARROT_COUNT; i++) spawnCarrot();
+  // Both rabbits start asleep in a heap, then wake with a stretch and an ear shake.
+  startAction(rabbits[0], 'wake', 2.2, { lock: true });
+  startAction(rabbits[1], 'wake', 2.6, { lock: true });
+
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    const t = now / 1000;
+    readInput();
+    rabbits.forEach((r, i) => updateRabbit(r, dt, i === active));
+    separateRabbits();
+    interact(dt);
+    updateGiant(dt, t);
+    if (hintTimer > 0) { hintTimer -= dt; if (hintTimer <= 0) hideHint(); }
+
+    // Carrots: reveal near either rabbit; the active rabbit sniffs them out; collect on touch.
+    const a = rabbits[active];
+    let sniffC = null, sniffD = Infinity;
+    for (const c of [...carrots]) {
+      let near = Infinity, who = null;
+      for (const r of rabbits) { const d = Math.hypot(r.x - c.x, (r.y - c.y) * 1.2); if (d < near) { near = d; who = r; } }
+      c.reveal = lerp(c.reveal, near < REVEAL_DIST ? 1 : 0, Math.min(1, dt * 6));
+      if (near < COLLECT_DIST && who.height < 10 && !isBusy(who)) { collect(c, who, t); continue; }
+      const da = Math.hypot(a.x - c.x, a.y - c.y);
+      if (c.reveal < 0.6 && da < sniffD) { sniffD = da; sniffC = c; }
+    }
+    const s = sniffC && sniffD < SNIFF_DIST ? 1 - sniffD / SNIFF_DIST : 0;
+    a.sniff = lerp(a.sniff, s, Math.min(1, dt * 4));
+    rabbits[1 - active].sniff = lerp(rabbits[1 - active].sniff, 0, Math.min(1, dt * 4));
+    if (a.sniff > 0.15 && sniffC) a.look = { x: sniffC.x, y: sniffC.y };
+    if (sniffC && s > 0.02) {
+      sniffC.scentT -= dt * (0.6 + s * 4);
+      if (sniffC.scentT <= 0) { sniffC.scentT = 1; addPart({ type: 'scent', x: sniffC.x + rr(-10, 10), y: sniffC.y - 4, dur: 1.6, ph: rr(0, 6), alpha: 0.25 + s * 0.6 }); }
+    }
+
+    stepParts(dt);
+    const ct = camTarget();
+    cam.x = lerp(cam.x, ct.x, Math.min(1, dt * 5));
+    cam.y = lerp(cam.y, ct.y, Math.min(1, dt * 5));
+    const ox = Math.round((vw / 2 - cam.x) * dpr) / dpr, oy = Math.round((vh / 2 - cam.y) * dpr) / dpr;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = PAPER; ctx.fillRect(0, 0, vw, vh);
+    ctx.translate(ox, oy);
+    const tx0 = Math.max(0, Math.floor(-ox / TILE)), tx1 = Math.min(tilesX - 1, Math.floor((vw - ox) / TILE));
+    const ty0 = Math.max(0, Math.floor(-oy / TILE)), ty1 = Math.min(tilesY - 1, Math.floor((vh - oy) / TILE));
+    for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) ctx.drawImage(getTile(tx, ty), tx * TILE, ty * TILE, TILE, TILE);
+    for (const key of tileCache.keys()) {
+      const [kx, ky] = key.split(',').map(Number);
+      if (kx < tx0 - 2 || kx > tx1 + 2 || ky < ty0 - 2 || ky > ty1 + 2) tileCache.delete(key);
+    }
+
+    drawParts(true);
+    const drawables = [];
+    for (const c of carrots) drawables.push({ y: c.y, f: () => drawCarrot(c, t) });
+    if (giant) drawables.push({ y: giant.y, f: () => drawGiant(t) });
+    rabbits.forEach((r, i) => drawables.push({ y: r.y + (i === active ? 0.01 : 0), f: () => drawRabbit(r, t, i === active) }));
+    drawables.sort((p, q) => p.y - q.y);
+    for (const d of drawables) d.f();
+    drawParts(false);
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawGiantPointer(t);
+    requestAnimationFrame(frame);
+  }
+
+  window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', () => setTimeout(resize, 100));
+  resize();
+  cam.x = camTarget().x; cam.y = camTarget().y;
+  requestAnimationFrame(frame);
+
+  // Exposed for testing/debugging.
+  window.game = {
+    get rabbits() { return rabbits; }, get carrots() { return carrots; }, get giant() { return giant; },
+    get active() { return active; }, get score() { return score; }, get cam() { return cam; },
+    get parts() { return parts; },
+    log, cd, swap, callOther, spawnGiant, screenToWorld, WORLD_W, WORLD_H,
+    setGiantTimer(v) { giantT = v; },
+    calm() { for (const r of rabbits) { r.still = 0; r.action = null; r.auto = null; r.didGroom = false; r.target = null; r.snuggle = false; r.pendingBinky = 0; r.wakeDelay = 0; } },
+  };
+})();
