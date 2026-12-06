@@ -13,6 +13,19 @@ Two silhouette rabbits hop through a black-ink grass field looking for carrots. 
 
 **Giant carrot** (a pointer shows where): one rabbit can't budge it. Park one rabbit beside it, swap, bring the other: together they pull it out for +5.
 
+**The river** winds through the field. Rabbits won't swim: tap a stepping stone to leap onto it, then the next, then the far bank. Swiping towards a stone in reach leaps too, and tapping anywhere across the river makes the rabbit find its own way over. There's also a fallen log to walk across.
+
+**The land**
+- Boulders: hop around them.
+- Flat lookout rocks: stand on one to spot carrots twice as far away.
+- The burrow: every carrot you eat is one "to take home". Stop on the burrow to pop inside and bank them as points; move to pop back out. Both rabbits home together gets hearts.
+- Dandelion clocks burst into seeds when you hop through them.
+
+**Weather and time**
+- Wind gusts blow the ears about.
+- Rain showers bring puddles that splash, and the rabbits shake themselves dry afterwards.
+- Every few minutes dusk falls in an ink wash, and the rabbits get sleepy and snuggle sooner.
+
 **Rabbit life**
 - Stop beside each other: they **boop** noses.
 - Stay still together: the waiting rabbit **grooms** the other.

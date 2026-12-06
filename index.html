@@ -22,6 +22,8 @@
     background: #f4f1e8; padding: 2px 14px 2px 8px; border-radius: 18px 14px 20px 12px;
   }
   #score svg { width: 26px; height: 26px; }
+  #stash { font-size: 14px; opacity: 0.8; margin-left: 2px; }
+  #stash:empty { display: none; }
   #swap {
     position: fixed; right: calc(18px + env(safe-area-inset-right)); bottom: calc(18px + env(safe-area-inset-bottom));
     width: 68px; height: 68px; padding: 0; background: #f4f1e8; color: #111;
@@ -48,6 +50,7 @@
     <path d="M19 7 C20 3 23 3 24 2 M19 7 C22 6 24 8 25 8 M19 7 C19 4 17 2 16 1"/>
   </svg>
   <span id="scoreVal">0</span>
+  <span id="stash"></span>
 </div>
 <button id="swap" aria-label="Swap rabbit">
   <svg viewBox="0 0 40 40" fill="none" stroke="#111" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
