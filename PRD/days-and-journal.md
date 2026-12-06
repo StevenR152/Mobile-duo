@@ -32,29 +32,34 @@
 11. Still 60fps, still monochrome, still playable one-handed in portrait.
 
 **Acceptance criteria**
-- [ ] Title shows; Play starts day 1 with the tutorial; reload shows "Continue day N" (R1, R10).
-- [ ] Goal text matches the formula; the sun sinks; dusk shows "Get home before dark!" (R2).
-- [ ] Vignette shrinks at dusk; at dark the stash is lost if not banked and the rabbits head home (R3).
-- [ ] Both home → card with correct stars; Next Day raises the goal (R4, R5).
-- [ ] Forcing each behaviour unlocks its Journal page once, with a toast and a fact (R6).
-- [ ] Tutorial steps advance on the real actions and can be skipped (R7).
-- [ ] Each listed sound plays on its event; mute silences everything and persists (R8).
-- [ ] Pause stops time; quit returns to title (R9).
-- [ ] No console errors with localStorage blocked; 60fps; monochrome (R10, R11).
+- [x] Title shows; Play starts day 1 with the tutorial; reload shows "Continue day N" (R1, R10).
+- [x] Goal text matches the formula; the sun sinks; dusk shows "Get home before dark!" (R2).
+- [x] Vignette shrinks at dusk; at dark the stash is lost if not banked and the rabbits head home (R3).
+- [x] Both home → card with correct stars; Next Day raises the goal (R4, R5).
+- [x] Forcing each behaviour unlocks its Journal page once, with a toast and a fact (R6).
+- [x] Tutorial steps advance on the real actions and can be skipped (R7).
+- [x] Each listed sound plays on its event; mute silences everything and persists (R8).
+- [x] Pause stops time; quit returns to title (R9).
+- [x] No console errors with localStorage blocked; 60fps; monochrome (R10, R11).
 
 **Constraints** — `index.html`, `game.js`, `README.md`; no libraries, no audio or image files.
 
-**Open questions**
-- How much pressure: lose the unbanked stash at dark (proposed), or just lose the "home before dark" star?
-- Should days end only when both rabbits are home, or should either one do?
-- Is the journal's real-rabbit fact tone right (gentle and factual), or would you rather it be playful?
+**Open questions** — None.
 
 **Tasks**
-- [ ] Game states (title / playing / paused / day-end) and save/load.
-- [ ] Title screen and pause menu.
-- [ ] Day loop, goal HUD, sun, dusk warning, vignette, dark rules, end-of-day card, scaling.
-- [ ] Daily bonus objectives.
-- [ ] Journal pages, unlock hooks, toasts, journal screen.
-- [ ] Tutorial prompts.
-- [ ] Sound engine and music.
-- [ ] README; verify; republish.
+- [x] Game states (title / playing / paused / day-end) and save/load.
+- [x] Title screen and pause menu.
+- [x] Day loop, goal HUD, sun, dusk warning, vignette, dark rules, end-of-day card, scaling.
+- [x] Daily bonus objectives.
+- [x] Journal pages, unlock hooks, toasts, journal screen.
+- [x] Tutorial prompts.
+- [x] Sound engine and music.
+- [x] README; verify; republish.
+
+## Decisions
+- Pressure → lose the unbanked stash at full dark (default).
+- Day ends → only when both rabbits are home (default); before dusk only if the goal is met.
+- Journal tone → gentle and factual (default).
+- Once one rabbit is home and the goal is met (or it's dusk), the partner makes its own way home; the active rabbit stays yours to steer (found in testing).
+- A rabbit sent to the burrow pops in as it hops over it rather than having to stop exactly on it (found in testing).
+- Verified in headless Chromium with iPhone 13 emulation, not on a real device; sounds checked by event wiring, not by ear.

@@ -16,14 +16,30 @@
     font-family: Georgia, "Times New Roman", serif;
   }
   #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  .hud { transition: opacity 0.4s; }
+  body.title .hud, body.dayend .hud { opacity: 0; pointer-events: none; }
   #score {
-    position: fixed; left: calc(14px + env(safe-area-inset-left)); top: calc(10px + env(safe-area-inset-top));
-    font-size: 30px; font-style: italic; pointer-events: none; display: flex; align-items: center; gap: 8px;
-    background: #f4f1e8; padding: 2px 14px 2px 8px; border-radius: 18px 14px 20px 12px;
+    position: fixed; left: calc(12px + env(safe-area-inset-left)); top: calc(10px + env(safe-area-inset-top));
+    font-size: 28px; font-style: italic; pointer-events: none; display: flex; align-items: center; gap: 7px;
+    background: #f4f1e8; padding: 2px 12px 2px 8px; border-radius: 18px 14px 20px 12px;
   }
-  #score svg { width: 26px; height: 26px; }
-  #stash { font-size: 14px; opacity: 0.8; margin-left: 2px; }
+  #score svg { width: 24px; height: 24px; }
+  #stash { font-size: 13px; opacity: 0.8; }
   #stash:empty { display: none; }
+  #goal {
+    position: fixed; left: 50%; transform: translateX(-50%); top: calc(52px + env(safe-area-inset-top));
+    font-size: 14px; font-style: italic; pointer-events: none; white-space: nowrap;
+    background: #f4f1e8; padding: 2px 10px; border-radius: 10px;
+  }
+  .ink-btn {
+    font: italic 20px Georgia, serif; color: #111; background: #f4f1e8; cursor: pointer;
+    border: 2.5px solid #111; border-radius: 255px 15px 225px 15px / 15px 225px 15px 255px;
+    box-shadow: 3px 3px 0 #111; padding: 10px 26px; min-height: 48px; touch-action: manipulation;
+  }
+  .ink-btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #111; }
+  .ink-btn.small { font-size: 16px; padding: 6px 16px; min-height: 40px; }
+  .ink-btn:focus-visible, .link:focus-visible { outline: 2px dashed #111; outline-offset: 3px; }
+  .link { font: italic 15px Georgia, serif; background: none; border: 0; color: #111; text-decoration: underline; cursor: pointer; padding: 10px; min-height: 44px; }
   #swap {
     position: fixed; right: calc(18px + env(safe-area-inset-right)); bottom: calc(18px + env(safe-area-inset-bottom));
     width: 68px; height: 68px; padding: 0; background: #f4f1e8; color: #111;
@@ -33,17 +49,66 @@
   }
   #swap:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #111; }
   #swap svg { width: 40px; height: 40px; }
+  #pauseBtn {
+    position: fixed; right: calc(12px + env(safe-area-inset-right)); top: calc(10px + env(safe-area-inset-top));
+    width: 46px; height: 46px; padding: 0; background: #f4f1e8; border: 2.5px solid #111; cursor: pointer;
+    border-radius: 50% 46% 52% 48%; box-shadow: 2px 2px 0 #111; touch-action: manipulation;
+  }
+  #pauseBtn svg { width: 22px; height: 22px; }
   #hint {
     position: fixed; left: 0; right: 0; bottom: calc(26px + env(safe-area-inset-bottom));
     text-align: center; font-style: italic; font-size: 16px; pointer-events: none;
-    transition: opacity 1s; margin: 0 96px;
+    transition: opacity 1s; margin: 0 96px; opacity: 0;
     background: #f4f1e8; border-radius: 12px; padding: 4px 8px;
   }
+  #tut {
+    position: fixed; left: calc(14px + env(safe-area-inset-left)); right: calc(96px + env(safe-area-inset-right)); bottom: calc(20px + env(safe-area-inset-bottom));
+    background: #f4f1e8; border: 2px solid #111; border-radius: 18px 22px 16px 20px; padding: 10px 14px 6px;
+    font-size: 16px; line-height: 1.35; box-shadow: 3px 3px 0 #111; display: none;
+  }
+  #tut .step { font-size: 12px; opacity: 0.7; }
+  #tut .link { padding: 4px 0; min-height: 0; font-size: 13px; float: right; }
+  #toast {
+    position: fixed; left: 50%; top: calc(84px + env(safe-area-inset-top)); transform: translate(-50%, -12px);
+    width: min(330px, calc(100vw - 32px)); background: #f4f1e8; border: 2px solid #111; border-radius: 14px 18px 12px 16px;
+    box-shadow: 3px 3px 0 #111; padding: 8px 12px; font-size: 14px; line-height: 1.35;
+    opacity: 0; pointer-events: none; transition: opacity 0.35s, transform 0.35s;
+  }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+  #toast b { font-style: italic; font-size: 16px; }
+  .overlay {
+    position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+    padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
+  }
+  .overlay.on { display: flex; }
+  .card {
+    background: #f4f1e8; border: 2.5px solid #111; border-radius: 22px 18px 26px 16px; box-shadow: 4px 4px 0 #111;
+    padding: 22px 22px 18px; width: min(360px, 100%); max-height: 100%; overflow-y: auto; text-align: center; box-sizing: border-box;
+    touch-action: pan-y;
+  }
+  .card h2 { font: italic 30px/1.1 Georgia, serif; margin: 0 0 10px; }
+  .card p { margin: 6px 0; font-size: 16px; }
+  .card .row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 14px; }
+  #title { align-items: flex-start; padding-top: calc(70px + env(safe-area-inset-top)); background: linear-gradient(#f4f1e8 0%, rgba(244,241,232,0.92) 38%, rgba(244,241,232,0) 62%); }
+  #title .card { background: none; border: 0; box-shadow: none; }
+  #title h1 { font: italic 58px/0.95 Georgia, serif; margin: 0; letter-spacing: -1px; }
+  #title h1 span { display: block; font-size: 22px; letter-spacing: 0; margin-top: 10px; }
+  #title .stack { display: flex; flex-direction: column; gap: 12px; align-items: center; margin-top: 22px; }
+  .stars { font-size: 34px; letter-spacing: 6px; margin: 4px 0; }
+  .starrow { display: flex; justify-content: space-between; gap: 10px; font-size: 15px; text-align: left; padding: 3px 0; border-bottom: 1px dashed rgba(17,17,17,0.35); }
+  .starrow:last-child { border-bottom: 0; }
+  #journalList { text-align: left; margin-top: 8px; }
+  .page { border-bottom: 1px dashed rgba(17,17,17,0.35); padding: 8px 0; }
+  .page b { font-style: italic; font-size: 17px; }
+  .page p { margin: 3px 0 0; font-size: 14px; line-height: 1.4; }
+  .page.locked { opacity: 0.45; }
+  #pause .card, #dayend .card, #journal .card { background: #f4f1e8; }
+  #pause, #dayend, #journal { background: rgba(17,17,17,0.18); }
 </style>
 </head>
-<body>
+<body class="title">
 <canvas id="game"></canvas>
-<div id="score">
+<div id="score" class="hud">
   <svg viewBox="0 0 26 26" fill="none" stroke="#111" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
     <path d="M8 18 L19 7 M17 9 L12 21 C10 24 5 23 4 20 C3 17 6 15 8 13 Z" fill="#f4f1e8"/>
     <path d="M10 15 l2 2 M13 12 l2 2" stroke-width="1.4"/>
@@ -52,13 +117,63 @@
   <span id="scoreVal">0</span>
   <span id="stash"></span>
 </div>
-<button id="swap" aria-label="Swap rabbit">
+<div id="goal" class="hud"></div>
+<button id="pauseBtn" class="hud" aria-label="Pause">
+  <svg viewBox="0 0 22 22" fill="#111"><rect x="5" y="4" width="4" height="14" rx="1.5"/><rect x="13" y="4" width="4" height="14" rx="1.5"/></svg>
+</button>
+<button id="swap" class="hud" aria-label="Swap rabbit">
   <svg viewBox="0 0 40 40" fill="none" stroke="#111" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
     <path d="M8 15 C12 8 26 7 31 14"/><path d="M31 8 L31 14 L25 14"/>
     <path d="M32 25 C28 32 14 33 9 26"/><path d="M9 32 L9 26 L15 26"/>
   </svg>
 </button>
-<div id="hint">swipe or tap to hop</div>
+<div id="hint" class="hud"></div>
+<div id="tut" class="hud"><div class="step" id="tutStep"></div><div id="tutText"></div><button class="link" id="tutSkip">skip tutorial</button></div>
+<div id="toast"></div>
+
+<div id="title" class="overlay on">
+  <div class="card">
+    <h1>Two Rabbits<span>a little ink-pen adventure</span></h1>
+    <div class="stack">
+      <button class="ink-btn" id="playBtn">Play</button>
+      <button class="ink-btn small" id="journalBtn">Rabbit Journal</button>
+      <button class="ink-btn small" id="soundBtn">Sound: on</button>
+      <button class="link" id="newBtn" hidden>start over from day 1</button>
+    </div>
+  </div>
+</div>
+
+<div id="pause" class="overlay">
+  <div class="card">
+    <h2>Paused</h2>
+    <p id="pauseGoal"></p>
+    <div class="row" style="flex-direction:column;align-items:center">
+      <button class="ink-btn" id="resumeBtn">Resume</button>
+      <button class="ink-btn small" id="pSoundBtn">Sound: on</button>
+      <button class="ink-btn small" id="pJournalBtn">Rabbit Journal</button>
+      <button class="link" id="quitBtn">quit to title</button>
+    </div>
+  </div>
+</div>
+
+<div id="dayend" class="overlay">
+  <div class="card">
+    <h2 id="deTitle">Day 1 done</h2>
+    <div class="stars" id="deStars">★★★</div>
+    <div id="deRows"></div>
+    <p id="deBest"></p>
+    <div class="row"><button class="ink-btn" id="nextBtn">Next day</button></div>
+  </div>
+</div>
+
+<div id="journal" class="overlay">
+  <div class="card">
+    <h2>Rabbit Journal</h2>
+    <p id="journalCount"></p>
+    <div id="journalList"></div>
+    <div class="row"><button class="ink-btn small" id="journalClose">Close</button></div>
+  </div>
+</div>
 <script src="game.js"></script>
 </body>
 </html>

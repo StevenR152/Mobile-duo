@@ -6,7 +6,6 @@
   const INK = '#111';
   const WORLD_W = 1800, WORLD_H = 1800;
   const TILE = 256;
-  const CARROT_COUNT = 6;
   const REVEAL_DIST = 120;
   const COLLECT_DIST = 32;
 
@@ -333,7 +332,8 @@
   const SNIFF_DIST = 220;
   const BESIDE = 46;        // how far apart two rabbits sit side by side
   const log = [];
-  const note = (e) => { log.push(e); if (log.length > 200) log.shift(); };
+  let eventHook = null;
+  const note = (e) => { log.push(e); if (log.length > 200) log.shift(); if (eventHook) eventHook(e); };
 
   // A hop: crouch → push off → stretched flight → land on front paws (LAND) → gather hind feet under.
   const LAND = 0.78;
@@ -407,7 +407,7 @@
     }
     r.still = 0; r.didGroom = false;
   }
-  function binky(r) { startAction(r, 'binky', 0.55, { lock: true, onEnd: () => landDust(r) }); }
+  function binky(r) { startAction(r, 'binky', 0.55, { lock: true, onEnd: () => landDust(r) }); note('binky'); }
   // Send a rabbit to sit beside another; follows it if it moves.
   function goBeside(r, to, then) { r.auto = { to, then, t: 0 }; }
 
@@ -440,7 +440,7 @@
     r.vx = r.vy = 0; r.stone = null;
     startAction(r, 'leap', 0.45, { lock: true, onEnd: () => {
       r.x = to.x; r.y = to.y; r.leap = null; r.stone = to.stone || null;
-      if (r.stone) { r.stone.dip = 1; ripple(r.x, r.y + 3, 3); } else { landDust(r); stampPrints(r, true); }
+      if (r.stone) { r.stone.dip = 1; ripple(r.x, r.y + 3, 3); note('stone'); } else { landDust(r); stampPrints(r, true); }
     } });
     note('leap:' + r.name);
   }
@@ -623,7 +623,7 @@
     if (r.hopping) {
       const before = r.phase;
       r.phase += dt * r.hopRate;
-      if (before < LAND && r.phase >= LAND) { r.squash = 1; landDust(r); stampPrints(r, true); puddleSplash(r); }
+      if (before < LAND && r.phase >= LAND) { r.squash = 1; landDust(r); stampPrints(r, true); puddleSplash(r); hopSound(r); }
       if (r.phase >= 1) {
         r.hops++; stampPrints(r, false);
         if (wantsMove) r.phase -= 1; else { r.phase = 0; r.hopping = false; }
@@ -678,8 +678,12 @@
     r.elev = lerp(r.elev, slab ? 7 : 0, Math.min(1, dt * 14));
     if (slab && slab !== r.onSlab) { note('lookout:' + r.name); if (isActive) addPart({ type: 'ring', x: r.x, y: r.y, dur: 1.2, big: REVEAL_DIST * 2.2 }); }
     r.onSlab = slab;
+    // Count river crossings: the rabbit is back on dry land on the other bank.
+    if (!r.stone && !r.leap && !inWater(r.x, r.y)) { const sd = sideOf(r.x, r.y); if (r.lastSide && sd !== r.lastSide) note('cross:' + r.name); r.lastSide = sd; }
     // Stop on the burrow and pop in.
-    if (!r.action && !r.hopping && !r.stone && r.homeCD <= 0 && Math.hypot(r.x - BURROW.x, (r.y - BURROW.y) * 1.4) < 18) enterBurrow(r);
+    const dB = Math.hypot(r.x - BURROW.x, (r.y - BURROW.y) * 1.4);
+    if (!r.action && !r.stone && r.homeCD <= 0 && ((!r.hopping && dB < 18) || (r.homeBound && dB < 24))) enterBurrow(r);
+    if (!r.hopping && !r.target && !r.route) r.homeBound = false;
 
     // Ears: stream back on the rise, flop forward on the fall; actions override.
     let earTarget = clamp(-r.hopVel * 0.004, -0.55, 0.5) - Math.min(Math.abs(r.vx) + Math.abs(r.vy), 300) * 0.0008;
@@ -1379,13 +1383,10 @@
 
   // Dusk: an ink wash falls over the field on a 4-minute cycle.
   let clock = 0;
-  const DAY = 240;
   function duskWash() {
-    const c = clock % DAY;
-    if (c < 150) return 0;
-    if (c < 175) return (c - 150) / 25;
-    if (c < 215) return 1;
-    return 1 - (c - 215) / 25;
+    if (clock < 150) return 0;
+    if (clock < 175) return (clock - 150) / 25;
+    return 1;
   }
   let hatchPat = null;
   function drawDusk(ox, oy) {
@@ -1399,6 +1400,12 @@
     }
     ctx.fillStyle = `rgba(17,17,17,${0.1 * w})`; ctx.fillRect(0, 0, vw, vh);
     ctx.save(); ctx.translate(ox % 10, oy % 10); ctx.globalAlpha = 0.22 * w; ctx.fillStyle = hatchPat; ctx.fillRect(-10, -10, vw + 20, vh + 20); ctx.restore();
+    // Night closes in: an ink vignette shrinks round the active rabbit.
+    const r = rabbits[active], cx = r.x + ox, cy = r.y - 16 + oy, R = Math.hypot(vw, vh) / 2;
+    const inner = R * lerp(1.3, 0.45, w), outer = inner + R * 0.35;
+    const g = ctx.createRadialGradient(cx, cy, inner, cx, cy, outer);
+    g.addColorStop(0, 'rgba(17,17,17,0)'); g.addColorStop(1, `rgba(17,17,17,${0.92 * w})`);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, vw, vh);
   }
 
   // ---------- particles ----------
@@ -1538,7 +1545,8 @@
   function camTarget() {
     const r = rabbits[active];
     const x = WORLD_W <= vw ? WORLD_W / 2 : clamp(r.x, vw / 2, WORLD_W - vw / 2);
-    const y = WORLD_H <= vh ? WORLD_H / 2 : clamp(r.y - 20, vh / 2, WORLD_H - vh / 2);
+    // On the title screen the sleeping pair sits low, under the lettering and buttons.
+    const y = WORLD_H <= vh ? WORLD_H / 2 : clamp(r.y - 20 - (mode === 'title' ? vh * 0.3 : 0), vh / 2, WORLD_H - vh / 2);
     return { x, y };
   }
   const screenToWorld = (sx, sy) => ({ x: sx - vw / 2 + cam.x, y: sy - vh / 2 + cam.y });
@@ -1547,11 +1555,14 @@
   const keys = new Set();
   let swipe = null;
   let swapAt = -9, swaps = 0, hintTimer = 0, moved = false, riverHinted = false;
-  function showHint(text, secs) { hintEl.textContent = text; hintEl.style.opacity = '1'; hintTimer = secs; }
+  function showHint(text, secs) {
+    if (tutStep >= 0) return;
+    hintEl.textContent = text; hintEl.style.opacity = '1'; hintTimer = secs; }
   function hideHint() { hintEl.style.opacity = '0'; hintTimer = 0; }
-  function firstMove() { if (!moved) { moved = true; hideHint(); } }
+  function firstMove() { if (tutStep === 0) note('move'); if (!moved) { moved = true; hideHint(); } }
 
   function swap() {
+    if (mode !== 'play') return;
     const old = rabbits[active];
     old.target = null; old.dir = { x: 0, y: 0 }; old.auto = null; old.route = null;
     active = 1 - active;
@@ -1568,6 +1579,7 @@
   }
 
   window.addEventListener('keydown', (e) => {
+    if (mode !== 'play') return;
     if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) swap(); return; }
     const k = e.key.toLowerCase();
     if (k === 'c' && !e.repeat) { callOther(); return; }
@@ -1579,7 +1591,8 @@
   window.addEventListener('blur', () => keys.clear());
 
   canvas.addEventListener('pointerdown', (e) => {
-    if (swipe) return;
+    sfx.init();
+    if (swipe || mode !== 'play') return;
     e.preventDefault();
     canvas.setPointerCapture?.(e.pointerId);
     swipe = { id: e.pointerId, sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, t0: performance.now(), moved: false };
@@ -1636,6 +1649,7 @@
       const b = bankPoint(ty, r.stone ? sideOf(tx, ty) : sideOf(r.x, r.y), 14); tx = b.x; ty = b.y;
     }
     r.target = { x: tx, y: ty };
+    r.homeBound = Math.hypot(tx - BURROW.x, ty - BURROW.y) < 40;
     addPart({ type: 'ring', x: tx, y: ty, dur: 0.6 });
     const logC = crossings.find(c => c.type === 'log');
     if (onLog(tx, ty) && !onLog(r.x, r.y) && !r.stone) { const e = sideOf(r.x, r.y) < 0 ? logC.L : logC.R; r.route = [{ x: e.x, y: e.y }]; }
@@ -1659,23 +1673,393 @@
     r.dir = { x: 0, y: 0 };
   }
 
+  // ---------- sound: everything synthesised with WebAudio ----------
+  const sfx = (() => {
+    let ac = null, master = null, muted = false, noiseBuf = null, rainG = null, windG = null, windF = null, nextNote = 0;
+    function init() {
+      if (ac) { if (ac.state === 'suspended') ac.resume(); return; }
+      try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
+      master = ac.createGain(); master.gain.value = muted ? 0 : 0.8; master.connect(ac.destination);
+      noiseBuf = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
+      const d = noiseBuf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      const bed = (type, f) => {
+        const src = ac.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+        const fl = ac.createBiquadFilter(); fl.type = type; fl.frequency.value = f;
+        const g = ac.createGain(); g.gain.value = 0;
+        src.connect(fl).connect(g).connect(master); src.start();
+        return [g, fl];
+      };
+      [rainG] = bed('lowpass', 1400);
+      [windG, windF] = bed('bandpass', 500);
+    }
+    function env(g, t0, a, peak, dur) {
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(peak, t0 + a);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    }
+    function tone(f, dur, o = {}) {
+      if (!ac || muted) return;
+      const t0 = ac.currentTime + (o.delay || 0), osc = ac.createOscillator(), g = ac.createGain();
+      osc.type = o.type || 'sine'; osc.frequency.setValueAtTime(f, t0);
+      if (o.slide) osc.frequency.exponentialRampToValueAtTime(o.slide, t0 + dur);
+      env(g, t0, o.a || 0.005, o.vol || 0.2, dur);
+      osc.connect(g).connect(master); osc.start(t0); osc.stop(t0 + dur + 0.05);
+    }
+    function noise(dur, o = {}) {
+      if (!ac || muted) return;
+      const t0 = ac.currentTime + (o.delay || 0), s = ac.createBufferSource(), fl = ac.createBiquadFilter(), g = ac.createGain();
+      s.buffer = noiseBuf; fl.type = o.type || 'bandpass'; fl.frequency.setValueAtTime(o.f || 1000, t0);
+      if (o.slide) fl.frequency.exponentialRampToValueAtTime(o.slide, t0 + dur);
+      fl.Q.value = o.q || 1;
+      env(g, t0, 0.005, o.vol || 0.2, dur);
+      s.connect(fl).connect(g).connect(master); s.start(t0, Math.random()); s.stop(t0 + dur + 0.05);
+    }
+    const DAYS = [261.6, 293.7, 329.6, 392, 440, 523.3, 587.3, 659.3];
+    const NIGHT = [220, 261.6, 293.7, 329.6, 392, 440, 523.3];
+    const arp = (fs, gap, o) => fs.forEach((f, i) => tone(f, o.dur || 0.3, { type: 'triangle', vol: o.vol || 0.1, delay: i * gap }));
+    const sounds = {
+      hop: (big, near) => { tone(big ? 120 : 175, 0.09, { vol: 0.16 * near, slide: big ? 70 : 110 }); noise(0.04, { f: 600, vol: 0.04 * near }); },
+      munch: () => { for (let i = 0; i < 3; i++) noise(0.05, { f: 2400, q: 2, vol: 0.16, delay: i * 0.11 }); },
+      binky: () => { tone(659, 0.18, { type: 'triangle', vol: 0.11 }); tone(988, 0.25, { type: 'triangle', vol: 0.09, delay: 0.1 }); },
+      boop: () => tone(900, 0.12, { vol: 0.14, slide: 1400 }),
+      leap: () => noise(0.3, { type: 'highpass', f: 800, slide: 3000, vol: 0.07 }),
+      plop: () => { tone(500, 0.12, { vol: 0.11, slide: 900 }); noise(0.15, { type: 'lowpass', f: 900, vol: 0.07 }); },
+      splash: () => { noise(0.3, { type: 'lowpass', f: 1500, vol: 0.16 }); tone(400, 0.1, { vol: 0.07, slide: 800, delay: 0.05 }); },
+      nope: () => { noise(0.18, { f: 320, q: 3, vol: 0.18 }); tone(150, 0.15, { vol: 0.07, slide: 100 }); },
+      bank: () => arp([523, 659, 784, 1047], 0.09, { dur: 0.25, vol: 0.11 }),
+      giant: () => arp([392, 523, 659, 784, 1047], 0.07, { dur: 0.4, vol: 0.12 }),
+      call: () => { tone(1200, 0.1, { vol: 0.07, slide: 1600 }); tone(1500, 0.12, { vol: 0.07, slide: 1100, delay: 0.12 }); },
+      puff: () => noise(0.4, { f: 3000, q: 0.7, vol: 0.05 }),
+      shake: () => { for (let i = 0; i < 5; i++) noise(0.05, { f: 1800, vol: 0.07, delay: i * 0.07 }); },
+      page: () => { tone(784, 0.6, { vol: 0.09 }); tone(1175, 0.8, { vol: 0.06, delay: 0.12 }); },
+      click: () => tone(700, 0.05, { vol: 0.07 }),
+      lose: () => arp([392, 349, 311, 262], 0.18, { dur: 0.35, vol: 0.09 }),
+      heart: () => tone(1320, 0.15, { vol: 0.05, slide: 1760 }),
+      dusk: () => arp([523, 440, 392], 0.25, { dur: 0.6, vol: 0.07 }),
+      dayend: () => arp([523, 659, 784, 659, 1047], 0.16, { dur: 0.45, vol: 0.09 }),
+    };
+    function update(music, wash) {
+      if (!ac) return;
+      const now = ac.currentTime;
+      rainG.gain.setTargetAtTime(muted ? 0 : rainI * 0.12, now, 0.3);
+      windG.gain.setTargetAtTime(muted ? 0 : windS * 0.1, now, 0.3);
+      windF.frequency.setTargetAtTime(400 + windS * 500, now, 0.3);
+      if (!music || muted || now < nextNote) return;
+      // Soft generative music: a major pentatonic by day, slower and minor at night.
+      const night = wash > 0.5, scale = night ? NIGHT : DAYS;
+      nextNote = now + (night ? 0.95 : 0.62) * (Math.random() < 0.25 ? 2 : 1);
+      if (Math.random() < (night ? 0.5 : 0.65)) tone(scale[Math.floor(Math.random() * scale.length)] * (Math.random() < 0.3 ? 0.5 : 1), night ? 1.8 : 1.2, { vol: 0.04, a: 0.05 });
+    }
+    return {
+      init, update, play: (n, ...a) => { if (sounds[n]) sounds[n](...a); },
+      get muted() { return muted; }, get ready() { return !!ac; },
+      setMuted(v) { muted = v; if (master) master.gain.value = v ? 0 : 0.8; },
+    };
+  })();
+
+  // ---------- save ----------
+  const SAVE_KEY = 'two-rabbits-ink-v1';
+  let save = { day: 1, best: 0, total: 0, stars: 0, journal: {}, muted: false, tutorialDone: false };
+  try {
+    const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
+    if (s && typeof s === 'object') {
+      save.day = Math.max(1, Math.floor(+s.day) || 1); save.best = +s.best || 0; save.total = +s.total || 0; save.stars = +s.stars || 0;
+      save.journal = s.journal && typeof s.journal === 'object' ? s.journal : {}; save.muted = !!s.muted; save.tutorialDone = !!s.tutorialDone;
+    }
+  } catch (e) { /* storage unavailable: play without saving */ }
+  function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { /* ignore */ } }
+  sfx.setMuted(save.muted);
+
+  // ---------- rabbit journal: discoveries, each with a true rabbit fact ----------
+  const PAGES = [
+    { id: 'binky', ev: 'binky', title: 'Binky', hint: 'Find a carrot and watch.', fact: 'A happy rabbit leaps into the air and twists its body and head in opposite directions. Owners call it a binky.' },
+    { id: 'sniff', ev: 'sniff', title: 'Twitchy nose', hint: 'Get close to a hidden carrot.', fact: 'A rabbit\'s nose twitches constantly, faster when it is curious or excited, to pull in more scent.' },
+    { id: 'boop', ev: 'boop', title: 'Nose boop', hint: 'Stop beside your partner.', fact: 'Rabbits touch noses to greet each other and check who is who by smell.' },
+    { id: 'groom', ev: 'groom', title: 'Grooming', hint: 'Stay still beside your partner.', fact: 'Bonded rabbits lick each other\'s heads and ears. Grooming is how a pair shows trust and affection.' },
+    { id: 'flop', ev: 'sleep', title: 'The flop', hint: 'Leave a rabbit alone for a while.', fact: 'A rabbit that flops over onto its side to nap is completely relaxed and feels safe.' },
+    { id: 'snuggle', ev: 'snuggle', title: 'Snuggling', hint: 'Let one rabbit nap near the other.', fact: 'Bonded rabbits often sleep pressed together, sharing warmth and keeping each other company.' },
+    { id: 'zoomies', ev: 'leapfrog', title: 'Zoomies', hint: 'Hop right over your partner.', fact: 'Rabbits play with sudden bursts of running, jumping and darting about, often called zoomies.' },
+    { id: 'reunion', ev: 'reunion', title: 'Reunion', hint: 'Spend a long time apart, then meet.', fact: 'Rabbits are social animals. Bonded pairs are happiest together and stay close for life.' },
+    { id: 'burrow', ev: 'home', title: 'Burrows', hint: 'Hop onto the burrow.', fact: 'Wild European rabbits dig warrens: networks of tunnels and chambers that keep them safe and dry.' },
+    { id: 'swim', ev: 'nope', title: 'No swimming', hint: 'Try to hop into the river.', fact: 'Rabbits can swim but usually avoid it: wet fur gets heavy and cold, so they prefer to stay dry.' },
+    { id: 'jump', ev: 'cross', title: 'Big jumpers', hint: 'Cross the river.', fact: 'Rabbits are strong jumpers. Champion competition rabbits have cleared about a metre high and three metres long.' },
+    { id: 'lookout', ev: 'lookout', title: 'Lookout', hint: 'Climb a flat lookout rock.', fact: 'Rabbits stand tall or climb high to scan for danger. Owners call standing up on the hind legs periscoping.' },
+    { id: 'carrot', ev: 'giant', title: 'Carrot truth', hint: 'Pull a giant carrot together.', fact: 'Carrots are a sugary treat for rabbits, not a staple. Most of their diet should be hay and leafy greens.' },
+    { id: 'dandelion', ev: 'dandelion', title: 'Dandelions', hint: 'Hop through a dandelion clock.', fact: 'Rabbits love dandelions: the leaves and flowers are a healthy green for them to eat.' },
+    { id: 'rain', ev: 'rain', title: 'Rainy day', hint: 'Wait for a shower.', fact: 'Wild rabbits often shelter in their burrows when it rains and come out to feed once it stops.' },
+    { id: 'shake', ev: 'shake', title: 'Shake-dry', hint: 'Get caught in the rain.', fact: 'A damp rabbit shakes itself off, then grooms for a long time to get its fur dry and fluffy again.' },
+  ];
+
+  // ---------- day loop ----------
+  const BONUSES = [
+    { ev: 'boop', n: 2, text: 'share 2 nose boops' },
+    { ev: 'cross', n: 3, text: 'cross the river 3 times' },
+    { ev: 'giant', n: 1, text: 'pull up a giant carrot' },
+    { ev: 'leapfrog', n: 3, text: 'leapfrog 3 times' },
+    { ev: 'lookout', n: 2, text: 'climb 2 lookout rocks' },
+    { ev: 'snuggle', n: 1, text: 'take a snuggle nap' },
+  ];
+  const DUSK_AT = 150, DARK_AT = 175;
+  const goalFor = (d) => Math.min(21, 5 + 2 * (d - 1));
+  const carrotsFor = (d) => Math.max(3, 6 - Math.floor((d - 1) / 2));
+  let mode = 'title', day = save.day, dayBanked = 0, bonus = BONUSES[0], bonusCount = 0;
+  let duskWarned = false, darkHandled = false, endT = 0, homeNagged = false;
+  const goalEl = document.getElementById('goal');
+  function updateGoal() {
+    const g = goalFor(day), done = bonusCount >= bonus.n;
+    goalEl.innerHTML = '';
+    const l1 = document.createElement('div'); l1.textContent = `Day ${day} · ${Math.min(dayBanked, g)}/${g} carrots home`;
+    const l2 = document.createElement('div'); l2.style.fontSize = '12px'; l2.textContent = `bonus: ${bonus.text} ${done ? '✓' : `(${bonusCount}/${bonus.n})`}`;
+    goalEl.append(l1, l2);
+  }
+  function goHome(r) {
+    if (isHome(r)) return;
+    if (r.action && !r.action.lock) { r.action = null; r.snuggle = false; }
+    r.auto = null; r.target = null;
+    const route = (r.stone || sideOf(r.x, r.y) !== sideOf(BURROW.x, BURROW.y)) ? (buildRoute(r, BURROW) || []) : [];
+    route.push({ x: BURROW.x, y: BURROW.y });
+    r.route = route; r.homeBound = true;
+  }
+  function resetRabbit(r) {
+    if (r.stone && r.stone.occ === r) r.stone.occ = null;
+    Object.assign(r, { stone: null, route: null, target: null, auto: null, action: null, hopping: false, phase: 0, vx: 0, vy: 0, height: 0,
+      still: 0, didGroom: false, snuggle: false, pendingBinky: 0, wakeDelay: 0, pendingShake: 0, homeCD: 2, dir: { x: 0, y: 0 } });
+  }
+  function placeByBurrow() {
+    rabbits[0].x = BURROW.x - 40; rabbits[0].y = BURROW.y + 44; rabbits[0].facing = 1;
+    rabbits[1].x = BURROW.x + 40; rabbits[1].y = BURROW.y + 48; rabbits[1].facing = -1;
+    for (const r of rabbits) r.lastSide = sideOf(r.x, r.y);
+  }
+  function setupDay() {
+    clock = 0; dayBanked = 0; bonusCount = 0; duskWarned = false; darkHandled = false; endT = 0; homeNagged = false;
+    bonus = day === 1 ? BONUSES[0] : BONUSES[(day * 5 + 1) % BONUSES.length];
+    rabbits.forEach(resetRabbit);
+    active = 0; placeByBurrow();
+    startAction(rabbits[0], 'wake', 2.2, { lock: true });
+    startAction(rabbits[1], 'wake', 2.6, { lock: true });
+    carrots.length = 0;
+    for (let i = 0; i < carrotsFor(day); i++) spawnCarrot();
+    giant = null; giantT = 20; rain = null; rainT = Math.max(35, 70 - day * 5); gust = null; gustT = rr(25, 40);
+    puddles.length = 0; prints.length = 0; parts.length = 0;
+    for (const s of allStones) s.occ = null;
+    setStash(0); streak = 0;
+    cam.x = camTarget().x; cam.y = camTarget().y;
+    updateGoal();
+    if (!(day === 1 && !save.tutorialDone)) toast(`<b>Day ${day}</b><br>Bring home ${goalFor(day)} carrots before dark. Bonus: ${bonus.text}.`, 4200);
+  }
+  function updateDay(dt) {
+    if (clock >= DUSK_AT && !duskWarned) {
+      duskWarned = true; sfx.play('dusk');
+      toast('<b>Dusk is falling.</b><br>Get both rabbits home before dark!', 3800);
+    }
+    if (clock >= DARK_AT && !darkHandled) {
+      darkHandled = true;
+      if (stash > 0) {
+        toast(`<b>Too dark!</b><br>${stash} carrot${stash > 1 ? 's' : ''} rolled away in the dark.`, 3800);
+        setStash(0); sfx.play('lose'); note('lost');
+      }
+      for (const r of rabbits) goHome(r);
+    }
+    // Once one rabbit is tucked up for the night, its partner follows it home. After dark the
+    // active rabbit heads home too whenever the player lets go.
+    const ready = dayBanked >= goalFor(day) || clock >= DUSK_AT;
+    if (clock >= DARK_AT || (ready && rabbits.some(isHome))) {
+      for (const r of rabbits) {
+        const idle = r !== rabbits[active] ? true : clock >= DARK_AT && !r.target && !r.dir.x && !r.dir.y;
+        if (idle && !isHome(r) && !r.route && !isBusy(r)) goHome(r);
+      }
+    }
+    const both = rabbits.every(isHome);
+    if (both && (dayBanked >= goalFor(day) || clock >= DUSK_AT)) { endT += dt; if (endT > 1.2) endDay(); }
+    else endT = 0;
+    if (both && dayBanked < goalFor(day) && clock < DUSK_AT && !homeNagged) {
+      homeNagged = true; toast(`Bring home ${goalFor(day) - dayBanked} more carrot${goalFor(day) - dayBanked > 1 ? 's' : ''} first.`, 3000);
+    }
+    if (!both) homeNagged = false;
+  }
+  const deEl = { title: document.getElementById('deTitle'), stars: document.getElementById('deStars'), rows: document.getElementById('deRows'), best: document.getElementById('deBest') };
+  let lastStars = null;
+  function endDay() {
+    const g = goalFor(day), s1 = dayBanked >= g, s2 = clock < DARK_AT, s3 = bonusCount >= bonus.n;
+    const stars = (s1 ? 1 : 0) + (s2 ? 1 : 0) + (s3 ? 1 : 0);
+    lastStars = { s1, s2, s3, stars };
+    save.total = score; save.stars += stars; save.best = Math.max(save.best, dayBanked); save.day = day + 1; persist();
+    setMode('dayend');
+    deEl.title.textContent = `Day ${day} done`;
+    deEl.stars.textContent = '★'.repeat(stars) + '☆'.repeat(3 - stars);
+    deEl.rows.innerHTML = '';
+    for (const [label, ok] of [[`Carrots home: ${dayBanked} / ${g}`, s1], ['Both home before dark', s2], [`Bonus: ${bonus.text}`, s3]]) {
+      const row = document.createElement('div'); row.className = 'starrow';
+      const a = document.createElement('span'); a.textContent = label;
+      const b = document.createElement('span'); b.textContent = ok ? '★' : '–';
+      row.append(a, b); deEl.rows.append(row);
+    }
+    deEl.best.textContent = `Best day: ${save.best} carrots · ${save.stars} stars so far`;
+    sfx.play('dayend');
+    note('dayend');
+  }
+
+  // ---------- toasts, journal unlocks, tutorial ----------
+  const toastEl = document.getElementById('toast');
+  const toastQ = [];
+  let toastBusy = false;
+  function toast(html, ms = 3500) { toastQ.push([html, ms]); if (!toastBusy) nextToast(); }
+  function nextToast() {
+    const n = toastQ.shift();
+    if (!n) { toastBusy = false; return; }
+    toastBusy = true; toastEl.innerHTML = n[0]; toastEl.classList.add('show');
+    setTimeout(() => { toastEl.classList.remove('show'); setTimeout(nextToast, 380); }, n[1]);
+  }
+  const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  function unlockPage(pg) {
+    save.journal[pg.id] = true; persist();
+    toast(`<b>New journal page: ${esc(pg.title)}</b><br>${esc(pg.fact)}`, 5000);
+    sfx.play('page');
+  }
+  const TUT = [
+    { ev: 'move', text: 'Swipe, or tap a spot, to hop.' },
+    { ev: 'collect', text: 'Watch the nose twitch and the scent squiggles: a carrot is hiding nearby. Find one!' },
+    { ev: 'bank', text: 'Take it home: hop onto the burrow. The round pointer shows the way.' },
+    { ev: 'swap', text: 'Tap the round swap button to switch rabbit.' },
+    { ev: 'call', text: 'Tap the other rabbit to call it over.' },
+    { ev: 'cross', text: 'Tap a stepping stone to leap across the river.' },
+  ];
+  let tutStep = -1;
+  const tutEl = document.getElementById('tut'), tutStepEl = document.getElementById('tutStep'), tutTextEl = document.getElementById('tutText');
+  function showTut() { tutEl.style.display = 'block'; tutStepEl.textContent = `Tutorial ${tutStep + 1} of ${TUT.length}`; tutTextEl.textContent = TUT[tutStep].text; }
+  function endTut(done) {
+    tutStep = -1; tutEl.style.display = 'none'; save.tutorialDone = true; persist();
+    if (done) toast('<b>You\'re ready!</b><br>Bring the day\'s carrots home before dark.', 3800);
+    updateGoal();
+  }
+  function advanceTut() { sfx.play('click'); tutStep++; if (tutStep >= TUT.length) endTut(true); else showTut(); }
+  document.getElementById('tutSkip').addEventListener('click', () => endTut(false));
+
+  // Every gameplay event flows through here: sounds, journal pages, bonus, tutorial.
+  const EVENT_SOUND = { boop: 'boop', collect: 'munch', binky: 'binky', leap: 'leap', stone: 'plop', nope: 'nope', bank: 'bank', giant: 'giant',
+    call: 'call', dandelion: 'puff', shake: 'shake', splash: 'splash', leapfrog: 'binky', groom: 'heart', snuggle: 'heart', reunion: 'binky', homeTogether: 'heart' };
+  function onEvent(e) {
+    if (mode !== 'play') return;
+    const base = e.split(':')[0];
+    if (EVENT_SOUND[base]) sfx.play(EVENT_SOUND[base]);
+    if (base === 'bank') { dayBanked += +e.split(':')[1] || 0; updateGoal(); }
+    const pg = PAGES.find((p) => p.ev === base);
+    if (pg && !save.journal[pg.id]) unlockPage(pg);
+    if (base === bonus.ev && bonusCount < bonus.n) {
+      bonusCount++;
+      if (bonusCount === bonus.n) toast(`<b>Bonus done!</b><br>${esc(bonus.text)} ★`, 2600);
+      updateGoal();
+    }
+    if (tutStep >= 0 && TUT[tutStep].ev === base) advanceTut();
+  }
+
+  // ---------- screens: title, pause, day end, journal ----------
+  const overlays = ['title', 'pause', 'dayend', 'journal'].reduce((o, id) => (o[id] = document.getElementById(id), o), {});
+  function setMode(m) {
+    mode = m;
+    document.body.className = m === 'title' ? 'title' : m === 'dayend' ? 'dayend' : '';
+    overlays.title.classList.toggle('on', m === 'title');
+    overlays.pause.classList.toggle('on', m === 'paused');
+    overlays.dayend.classList.toggle('on', m === 'dayend');
+    tutEl.style.display = m === 'play' && tutStep >= 0 ? 'block' : 'none';
+    keys.clear(); swipe = null;
+  }
+  const playBtn = document.getElementById('playBtn'), newBtn = document.getElementById('newBtn');
+  function showTitle() {
+    setMode('title');
+    playBtn.textContent = save.day > 1 ? `Continue day ${save.day}` : 'Play';
+    newBtn.hidden = save.day <= 1;
+    rabbits.forEach(resetRabbit); active = 0; placeByBurrow();
+    rabbits[0].x = BURROW.x - 20; rabbits[1].x = BURROW.x + 22; rabbits[1].y = rabbits[0].y + 2;
+    for (const r of rabbits) { sleep(r); r.snuggle = true; }
+    rain = null; gust = null; puddles.length = 0; clock = 0;
+    cam.x = camTarget().x; cam.y = camTarget().y;
+    refreshSoundLabels();
+  }
+  function startGame(fresh) {
+    sfx.init(); sfx.play('click');
+    if (fresh) { save.day = 1; save.total = 0; save.stars = 0; persist(); }
+    day = save.day; score = save.total; scoreEl.textContent = score;
+    setMode('play');
+    setupDay();
+    if (day === 1 && !save.tutorialDone) { tutStep = 0; showTut(); }
+  }
+  function refreshSoundLabels() {
+    for (const id of ['soundBtn', 'pSoundBtn']) document.getElementById(id).textContent = `Sound: ${save.muted ? 'off' : 'on'}`;
+  }
+  function toggleSound() { sfx.init(); save.muted = !save.muted; sfx.setMuted(save.muted); persist(); refreshSoundLabels(); sfx.play('click'); }
+  function openJournal() {
+    sfx.init(); sfx.play('click');
+    const list = document.getElementById('journalList'); list.innerHTML = '';
+    let found = 0;
+    for (const pg of PAGES) {
+      const has = !!save.journal[pg.id]; if (has) found++;
+      const div = document.createElement('div'); div.className = 'page' + (has ? '' : ' locked');
+      const b = document.createElement('b'); b.textContent = has ? pg.title : '???';
+      const p = document.createElement('p'); p.textContent = has ? pg.fact : 'Hint: ' + pg.hint;
+      div.append(b, p); list.append(div);
+    }
+    document.getElementById('journalCount').textContent = `${found} of ${PAGES.length} pages found`;
+    overlays.journal.classList.add('on');
+  }
+  function pause() { if (mode === 'play') { sfx.play('click'); setMode('paused'); document.getElementById('pauseGoal').textContent = goalEl.textContent ? `Day ${day}: ${Math.min(dayBanked, goalFor(day))}/${goalFor(day)} carrots home` : ''; } }
+  playBtn.addEventListener('click', () => startGame(false));
+  newBtn.addEventListener('click', () => startGame(true));
+  document.getElementById('soundBtn').addEventListener('click', toggleSound);
+  document.getElementById('pSoundBtn').addEventListener('click', toggleSound);
+  document.getElementById('journalBtn').addEventListener('click', openJournal);
+  document.getElementById('pJournalBtn').addEventListener('click', openJournal);
+  document.getElementById('journalClose').addEventListener('click', () => { sfx.play('click'); overlays.journal.classList.remove('on'); });
+  document.getElementById('pauseBtn').addEventListener('click', pause);
+  document.getElementById('resumeBtn').addEventListener('click', () => { sfx.play('click'); setMode('play'); });
+  document.getElementById('quitBtn').addEventListener('click', () => { sfx.play('click'); tutStep = -1; showTitle(); });
+  document.getElementById('nextBtn').addEventListener('click', () => { sfx.play('click'); day = save.day; setMode('play'); setupDay(); });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' || e.key.toLowerCase() === 'p') { if (mode === 'play') pause(); else if (mode === 'paused') setMode('play'); }
+  });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+
+  // The sinking sun (and the moon after dark) at the top of the screen.
+  function drawSun() {
+    const cx = vw / 2, hy = 40, p = clamp(clock / DARK_AT, 0, 1);
+    ctx.fillStyle = PAPER; ctx.strokeStyle = INK; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.roundRect ? ctx.roundRect(cx - 38, hy - 34, 76, 42, 12) : ctx.rect(cx - 38, hy - 34, 76, 42); ctx.fill();
+    if (p < 1) {
+      const sx = cx - 24 + 48 * p, sy = hy - Math.sin((0.25 + 0.75 * p) * Math.PI) * 20;
+      ctx.lineWidth = 1.6; ctx.beginPath(); ctx.arc(sx, sy, 6, 0, Math.PI * 2); ctx.stroke();
+      ctx.lineWidth = 1.2; ctx.beginPath();
+      for (let k = 0; k < 8; k++) { const a = k / 8 * Math.PI * 2; ctx.moveTo(sx + Math.cos(a) * 8.5, sy + Math.sin(a) * 8.5); ctx.lineTo(sx + Math.cos(a) * 11.5, sy + Math.sin(a) * 11.5); }
+      ctx.stroke();
+      ctx.fillStyle = PAPER; ctx.fillRect(cx - 38, hy, 76, 8);
+    } else {
+      ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(cx, hy - 14, 8, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = PAPER; ctx.beginPath(); ctx.arc(cx + 4, hy - 16, 7, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(cx - 30, hy); ctx.lineTo(cx + 30, hy); ctx.stroke();
+  }
+
+  function hopSound(r) {
+    if (mode !== 'play') return;
+    const near = clamp(1 - Math.hypot(r.x - cam.x, r.y - cam.y) / 500, 0, 1);
+    if (near > 0.05) sfx.play('hop', r.name === 'big', near);
+  }
+  eventHook = onEvent;
+
   // ---------- main loop ----------
-  for (let i = 0; i < CARROT_COUNT; i++) spawnCarrot();
-  // Both rabbits start asleep in a heap, then wake with a stretch and an ear shake.
-  startAction(rabbits[0], 'wake', 2.2, { lock: true });
-  startAction(rabbits[1], 'wake', 2.6, { lock: true });
 
   let last = performance.now();
   function frame(now) {
-    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    const rdt = Math.min(0.05, (now - last) / 1000); last = now;
     const t = now / 1000;
-    readInput();
-    rabbits.forEach((r, i) => updateRabbit(r, dt, i === active));
+    // Title: the rabbits breathe and dream but time stands still. Pause / day end: everything holds.
+    const live = mode === 'play', dt = live ? rdt : 0, adt = mode === 'title' || live ? rdt : 0;
+    if (live) readInput();
+    rabbits.forEach((r, i) => updateRabbit(r, adt, i === active));
     separateRabbits();
-    interact(dt);
-    updateGiant(dt, t);
-    clock += dt;
+    if (live) { interact(dt); updateGiant(dt, t); clock += dt; updateDay(dt); }
     updateWind(dt); updateRain(dt); updateDandelions(dt);
+    sfx.update(live, duskWash());
     for (let i = prints.length - 1; i >= 0; i--) { prints[i].t += dt; if (prints[i].t > 14) prints.splice(i, 1); }
     if (!riverHinted && rabbits[active].x > riverX(rabbits[active].y) - riverW(rabbits[active].y) - 70 && moved) { riverHinted = true; showHint('tap a stepping stone to leap across', 4); }
     if (hintTimer > 0) { hintTimer -= dt; if (hintTimer <= 0) hideHint(); }
@@ -1693,12 +2077,13 @@
         if (d < REVEAL_DIST * (r.onSlab ? 2.2 : 1)) seen = true;
       }
       c.reveal = lerp(c.reveal, seen ? 1 : 0, Math.min(1, dt * 6));
-      if (who && near < COLLECT_DIST && who.height < 10 && !isBusy(who)) { collect(c, who, t); continue; }
+      if (live && who && near < COLLECT_DIST && who.height < 10 && !isBusy(who)) { collect(c, who, t); continue; }
       const da = Math.hypot(a.x - c.x, a.y - c.y);
       if (c.reveal < 0.6 && da < sniffD) { sniffD = da; sniffC = c; }
     }
     const s = sniffC && sniffD < SNIFF_DIST ? 1 - sniffD / SNIFF_DIST : 0;
     a.sniff = lerp(a.sniff, s, Math.min(1, dt * 4));
+    if (a.sniff > 0.6 && !a.sniffNoted) { a.sniffNoted = true; note('sniff'); } else if (a.sniff < 0.3) a.sniffNoted = false;
     rabbits[1 - active].sniff = lerp(rabbits[1 - active].sniff, 0, Math.min(1, dt * 4));
     if (a.sniff > 0.15 && sniffC) a.look = { x: sniffC.x, y: sniffC.y };
     if (sniffC && s > 0.02) {
@@ -1752,14 +2137,15 @@
     drawDusk(ox, oy);
     drawRain(dt);
     drawGiantPointer(t);
-    if (stash > 0) drawPointer(t, BURROW.x, BURROW.y - 10, 'burrow');
+    if (stash > 0 && mode === 'play') drawPointer(t, BURROW.x, BURROW.y - 10, 'burrow');
+    if (mode === 'play' || mode === 'paused') drawSun();
     requestAnimationFrame(frame);
   }
 
   window.addEventListener('resize', resize);
   window.addEventListener('orientationchange', () => setTimeout(resize, 100));
   resize();
-  cam.x = camTarget().x; cam.y = camTarget().y;
+  showTitle();
   requestAnimationFrame(frame);
 
   // Exposed for testing/debugging.
@@ -1773,6 +2159,10 @@
     get rain() { return rain; }, get gust() { return gust; }, get puddles() { return puddles; },
     startRain, startGust, tapTo, crossings, LOG, slabs, rocks, dandelions, BURROW, START, inWater, walkable, riverX, riverW, duskWash,
     stopWeather() { rain = null; rainT = 9999; gust = null; gustT = 9999; },
+    get mode() { return mode; }, get day() { return day; }, set day(v) { day = save.day = v; }, get dayBanked() { return dayBanked; },
+    get bonus() { return bonus; }, get bonusCount() { return bonusCount; }, get tutStep() { return tutStep; }, get save() { return save; },
+    get lastStars() { return lastStars; }, get muted() { return sfx.muted; }, get audioReady() { return sfx.ready; },
+    note, startGame, showTitle, setupDay, endDay, goHome, goalFor, carrotsFor, PAGES, isHome, setStash, sfx,
     calm() { for (const r of rabbits) { r.hopping = false; r.phase = 0; r.vx = r.vy = 0; r.still = 0; r.action = null; r.auto = null; r.didGroom = false; r.target = null; r.snuggle = false; r.pendingBinky = 0; r.wakeDelay = 0; } },
   };
 })();

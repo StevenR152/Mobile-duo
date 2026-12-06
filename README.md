@@ -2,6 +2,17 @@
 
 Two silhouette rabbits hop through a black-ink grass field looking for carrots. No build step: open `index.html`, or serve the folder (`python3 -m http.server 8765`) and visit it on your phone.
 
+## Days
+Each day the two rabbits wake by their burrow and you have until dark to bring home the day's carrots (5 on day 1, two more each day, up to 21). The sun at the top sinks as the day goes.
+- Carrots only count once they're **banked** in the burrow.
+- At dusk the ink closes in: **get both rabbits home before dark!** Caught out at full dark, any carrots still "to take home" roll away and the rabbits trudge home on their own.
+- The day ends when both rabbits are in the burrow (before dusk only once the goal is met). Earn up to 3 stars: goal met, home before dark, and the day's bonus (a few nose boops, leapfrogs, river crossings, a giant carrot, a snuggle nap or lookout rocks).
+- Later days have fewer carrots and more rain.
+
+**Rabbit Journal**: the first time you see a rabbit behaviour (a binky, a flop, a nose boop, shaking dry…) a page unlocks with a true rabbit fact. Find all 16 from the title screen or the pause menu.
+
+Day 1 starts with a short tutorial (skippable). Progress, journal and sound setting are saved in the browser. Sound is synthesised live; toggle it on the title or pause screen. **P / Esc** pauses.
+
 ## How to play
 - **Swipe / drag** anywhere: the active rabbit hops that way while you hold. A quick flick sends it a short way.
 - **Tap / click** a spot: the active rabbit hops there.
@@ -24,7 +35,7 @@ Two silhouette rabbits hop through a black-ink grass field looking for carrots. 
 **Weather and time**
 - Wind gusts blow the ears about.
 - Rain showers bring puddles that splash, and the rabbits shake themselves dry afterwards.
-- Every few minutes dusk falls in an ink wash, and the rabbits get sleepy and snuggle sooner.
+- At the end of each day dusk falls in an ink wash, and the rabbits get sleepy and snuggle sooner.
 
 **Rabbit life**
 - Stop beside each other: they **boop** noses.
@@ -34,4 +45,4 @@ Two silhouette rabbits hop through a black-ink grass field looking for carrots. 
 - Munch a carrot right next to your partner and you **share** it (+1). From a bit further away, it catches the joy and leaps too.
 - Spend a long time apart, then meet again: a happy **reunion**.
 
-Files: `index.html` (page, HUD, swap button) and `game.js` (everything else, drawn procedurally on a canvas).
+Files: `index.html` (page, HUD, title, pause, day-end and journal screens) and `game.js` (everything else, drawn procedurally on a canvas).
